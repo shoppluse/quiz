@@ -1,3 +1,5 @@
+const SECONDS_PER_QUESTION = 12; // Strict 12s per question so Gemini Live cannot read & answer in time
+
 let questions = [];
 let currentIndex = 0;
 let selectedOptionIndex = null;
@@ -7,6 +9,8 @@ let isQuizActive = false;
 let isFinished = false;
 let participant = null;
 let countdownInterval = null;
+let questionTimerInterval = null;
+let questionSecondsLeft = SECONDS_PER_QUESTION;
 let quizStartTimeMs = 0;
 let quizEndTimeMs = 0;
 let fullscreenEnforced = false;
@@ -32,6 +36,50 @@ const questionCounter = document.getElementById("question-counter");
 const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
+
+// Shuffle questions & options per player so nearby/shared screens don't match
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function prepareRandomizedQuestions(rawQuestions) {
+  return shuffleArray(rawQuestions).map((q) => {
+    const tagged = q.options.map((text, idx) => ({
+      text,
+      isCorrect: idx === q.correctIndex
+    }));
+    const shuffledOpts = shuffleArray(tagged);
+    return {
+      question: q.question,
+      options: shuffledOpts.map((o) => o.text),
+      correctIndex: shuffledOpts.findIndex((o) => o.isCorrect)
+    };
+  });
+}
+
+// Inject dynamic watermark over question box (deters screen-sharing & OCR)
+function applyAntiShareWatermark() {
+  let wm = document.getElementById("anti-share-watermark");
+  if (!wm) {
+    wm = document.createElement("div");
+    wm.id = "anti-share-watermark";
+    wm.className = "anti-share-watermark";
+    const qBox = document.querySelector(".question-box");
+    if (qBox) {
+      qBox.style.position = "relative";
+      qBox.appendChild(wm);
+    }
+  }
+  if (participant) {
+    const stamp = `${participant.mobile} • ${participant.name} • `;
+    wm.textContent = stamp.repeat(18);
+  }
+}
 
 // =========================================================
 // 1. FIT SCREEN (FULLSCREEN) HANDLER
@@ -65,7 +113,6 @@ document.addEventListener("fullscreenchange", () => {
   const isFull = Boolean(document.fullscreenElement);
   updateFitButtons(isFull);
 
-  // If user exited fullscreen during an active quiz -> eliminate immediately
   if (isQuizActive && !isFinished && fullscreenEnforced && !isFull) {
     eliminateUser("Exited Fit Screen mode or opened an overlay during the quiz.");
   }
@@ -74,8 +121,7 @@ document.addEventListener("fullscreenchange", () => {
 // =========================================================
 // 2. ON LOAD: CHECK PERMANENT LOCK & IF QUIZ ALREADY STARTED
 // =========================================================
-window.addEventListener("DOMContentLoaded", async () => {
-  // Check if this device already played or was eliminated
+window.addEventListener("DOMContentLoaded", () => {
   const savedLock = localStorage.getItem(LOCK_KEY);
   if (savedLock) {
     const data = JSON.parse(savedLock);
@@ -89,7 +135,6 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  // Listen to global quiz state: block any login once Admin starts the quiz
   db.ref("quizControl/status").on("value", (snapshot) => {
     const status = snapshot.val();
     if (status === "started" && !isWaiting && !isQuizActive && !isFinished) {
@@ -121,21 +166,18 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F12") e.preventDefault();
 });
 
-// Tab switch / minimize / app switch detection
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && isQuizActive && !isFinished) {
     eliminateUser("Tab switching, minimizing, or background app activity is strictly prohibited.");
   }
 });
 
-// Window focus lost (catches Gemini Live floating bubble, split-screen, or notifications)
 window.addEventListener("blur", () => {
   if (isQuizActive && !isFinished) {
     eliminateUser("Screen focus lost (floating assistant, overlay, or background tab detected).");
   }
 });
 
-// Browser Back Button block
 window.addEventListener("popstate", () => {
   if ((isWaiting || isQuizActive) && !isFinished) {
     history.pushState(null, "", location.href);
@@ -152,18 +194,7 @@ loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
 
-  // Trigger Fit Screen automatically on user click
   enterFitScreen();
-
-  // Check if window is split-screen / shrunk (background screen must be clear)
-  const isSplitOrPopup =
-    window.innerWidth < screen.availWidth * 0.85 ||
-    window.innerHeight < screen.availHeight * 0.75;
-  if (isSplitOrPopup && !document.fullscreenElement) {
-    loginError.textContent =
-      "Please close all split-screens, background overlays (including Gemini Live), and tap 'Fit Screen' before entering.";
-    return;
-  }
 
   const name = document.getElementById("user-name").value.trim();
   const mobile = document.getElementById("user-mobile").value.trim();
@@ -177,7 +208,6 @@ loginForm.addEventListener("submit", async (e) => {
   loginSubmitBtn.textContent = "Verifying...";
 
   try {
-    // 1. Reject immediately if Admin has already started the quiz
     const controlSnap = await db.ref("quizControl/status").once("value");
     if (controlSnap.val() === "started") {
       loginError.textContent = "The quiz has already started! No further logins or retakes are permitted.";
@@ -185,7 +215,6 @@ loginForm.addEventListener("submit", async (e) => {
       return;
     }
 
-    // 2. Reject duplicate mobile numbers
     const existingSnap = await db.ref(`participants/${mobile}`).once("value");
     if (existingSnap.exists()) {
       loginError.textContent =
@@ -195,7 +224,6 @@ loginForm.addEventListener("submit", async (e) => {
       return;
     }
 
-    // 3. Load questions from quiz.json
     const response = await fetch("quiz.json", { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load quiz questions.");
     const data = await response.json();
@@ -207,10 +235,9 @@ loginForm.addEventListener("submit", async (e) => {
       return;
     }
 
-    questions = data.questions;
+    questions = prepareRandomizedQuestions(data.questions);
     participant = { name, mobile };
 
-    // Register participant in Firebase
     await db.ref(`participants/${mobile}`).set({
       name: name,
       mobile: mobile,
@@ -242,7 +269,6 @@ function enterWaitingLobby() {
     <strong>Registered Mobile:</strong> ${participant.mobile}
   `;
 
-  // Wait for Admin's Start Quiz signal
   const controlRef = db.ref("quizControl");
   controlRef.on("value", (snapshot) => {
     const control = snapshot.val();
@@ -277,7 +303,6 @@ function startQuiz() {
     return;
   }
 
-  // Permanently lock device so no retake or refresh-restart is allowed once started
   localStorage.setItem(
     LOCK_KEY,
     JSON.stringify({
@@ -297,18 +322,20 @@ function startQuiz() {
   waitingScreen.classList.add("hidden");
   quizScreen.classList.remove("hidden");
 
-  startReverseCountdown();
+  applyAntiShareWatermark();
+  startGlobalCountdown();
   renderQuestion();
 }
 
-function startReverseCountdown() {
+function startGlobalCountdown() {
   const timerEl = document.getElementById("timer-display");
 
   function updateClock() {
     const remainingMs = quizEndTimeMs - Date.now();
     if (remainingMs <= 0) {
-      timerEl.textContent = "Time Left: 00:00";
+      timerEl.textContent = "Total: 00:00";
       clearInterval(countdownInterval);
+      clearInterval(questionTimerInterval);
       if (isQuizActive && !isFinished) {
         completeQuiz(Date.now() - quizStartTimeMs, true);
       }
@@ -318,10 +345,12 @@ function startReverseCountdown() {
     const totalSec = Math.ceil(remainingMs / 1000);
     const mins = String(Math.floor(totalSec / 60)).padStart(2, "0");
     const secs = String(totalSec % 60).padStart(2, "0");
-    timerEl.textContent = `Time Left: ${mins}:${secs}`;
+    timerEl.textContent = `Q: ${questionSecondsLeft}s | Total: ${mins}:${secs}`;
 
-    if (totalSec <= 30) {
+    if (questionSecondsLeft <= 4 || totalSec <= 20) {
       timerEl.classList.add("timer-urgent");
+    } else {
+      timerEl.classList.remove("timer-urgent");
     }
   }
 
@@ -329,9 +358,28 @@ function startReverseCountdown() {
   countdownInterval = setInterval(updateClock, 250);
 }
 
+function startPerQuestionTimer() {
+  clearInterval(questionTimerInterval);
+  questionSecondsLeft = SECONDS_PER_QUESTION;
+
+  questionTimerInterval = setInterval(() => {
+    if (!isQuizActive || isFinished) {
+      clearInterval(questionTimerInterval);
+      return;
+    }
+
+    questionSecondsLeft--;
+    if (questionSecondsLeft <= 0) {
+      clearInterval(questionTimerInterval);
+      advanceToNextQuestion(true);
+    }
+  }, 1000);
+}
+
 function renderQuestion() {
   selectedOptionIndex = null;
   selectionWarning.textContent = "";
+  startPerQuestionTimer();
 
   const currentQ = questions[currentIndex];
   const total = questions.length;
@@ -364,14 +412,13 @@ function selectOption(idx, selectedBtn) {
   selectedBtn.classList.add("selected");
 }
 
-nextBtn.addEventListener("click", () => {
-  if (selectedOptionIndex === null) {
-    selectionWarning.textContent = "Please select an option before proceeding. You cannot come back.";
-    return;
-  }
+function advanceToNextQuestion(timedOut = false) {
+  clearInterval(questionTimerInterval);
 
-  if (selectedOptionIndex === questions[currentIndex].correctIndex) {
-    score++;
+  if (!timedOut && selectedOptionIndex !== null) {
+    if (selectedOptionIndex === questions[currentIndex].correctIndex) {
+      score++;
+    }
   }
 
   const elapsedMs = Date.now() - quizStartTimeMs;
@@ -390,6 +437,14 @@ nextBtn.addEventListener("click", () => {
   } else {
     completeQuiz(elapsedMs, false);
   }
+}
+
+nextBtn.addEventListener("click", () => {
+  if (selectedOptionIndex === null) {
+    selectionWarning.textContent = "Please select an option before proceeding. You cannot come back.";
+    return;
+  }
+  advanceToNextQuestion(false);
 });
 
 function eliminateUser(reason) {
@@ -397,6 +452,7 @@ function eliminateUser(reason) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
+  clearInterval(questionTimerInterval);
 
   if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {});
@@ -445,6 +501,7 @@ function completeQuiz(finalElapsedMs, autoSubmitted = false) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
+  clearInterval(questionTimerInterval);
 
   if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {});
