@@ -618,3 +618,46 @@ h2 {
 .status-eliminated {
   color: #b91c1c;
 }
+
+/* Fit Screen Buttons */
+.btn-fit-screen {
+  margin-top: 12px;
+  padding: 8px 18px;
+  background: var(--gold-soft);
+  color: var(--saffron-dark);
+  border: 1.5px solid var(--saffron);
+  border-radius: 99px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-fit-screen:hover {
+  background: var(--saffron);
+  color: #ffffff;
+}
+
+.meta-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-fit-small {
+  padding: 5px 10px;
+  background: var(--bg-ivory);
+  color: var(--saffron-dark);
+  border: 1px solid var(--saffron);
+  border-radius: 99px;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-fit-small:hover {
+  background: var(--saffron);
+  color: #ffffff;
+}
