@@ -23,6 +23,11 @@
   user-select: none;
 }
 
+html,
+body {
+  overscroll-behavior-y: contain;
+}
+
 body {
   font-family: 'Plus Jakarta Sans', sans-serif;
   background-color: var(--bg-ivory);
@@ -447,6 +452,7 @@ h2 {
 
 .lock-note {
   margin-top: 14px;
+  margin-bottom: 12px;
   font-size: 0.82rem;
   color: var(--danger);
   font-weight: 600;
