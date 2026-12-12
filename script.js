@@ -9,8 +9,9 @@ let participant = null;
 let countdownInterval = null;
 let quizStartTimeMs = 0;
 let quizEndTimeMs = 0;
+let fullscreenEnforced = false;
 
-const SESSION_KEY = "gita_active_session";
+const LOCK_KEY = "gita_quiz_permanent_lock";
 
 // DOM Elements
 const loginScreen = document.getElementById("login-screen");
@@ -22,6 +23,9 @@ const resultScreen = document.getElementById("result-screen");
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
 const loginSubmitBtn = document.getElementById("login-submit-btn");
+const fitScreenBtn = document.getElementById("fit-screen-btn");
+const quizFitBtn = document.getElementById("quiz-fit-btn");
+
 const questionText = document.getElementById("question-text");
 const optionsContainer = document.getElementById("options-container");
 const questionCounter = document.getElementById("question-counter");
@@ -29,69 +33,80 @@ const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
-// Clear any old permanent locks so previous players can play again,
-// AND resume on the exact same question if refreshed mid-quiz.
-window.addEventListener("DOMContentLoaded", async () => {
-  localStorage.removeItem("gita_quiz_status");
-
-  const activeRaw = sessionStorage.getItem(SESSION_KEY);
-  if (!activeRaw) return;
-
-  try {
-    const saved = JSON.parse(activeRaw);
-    if (saved && saved.status === "playing" && saved.participant) {
-      const response = await fetch("quiz.json", { cache: "no-store" });
-      if (!response.ok) return;
-      const data = await response.json();
-      questions = data.questions || [];
-
-      if (questions.length === 0) return;
-
-      participant = saved.participant;
-      currentIndex = saved.currentIndex || 0;
-      score = saved.score || 0;
-      quizStartTimeMs = saved.quizStartTimeMs || Date.now();
-      quizEndTimeMs = saved.quizEndTimeMs;
-
-      // If time already expired while refreshing, auto-submit
-      if (Date.now() >= quizEndTimeMs) {
-        completeQuiz(Date.now() - quizStartTimeMs, true);
-        return;
-      }
-
-      isWaiting = false;
-      isQuizActive = true;
-      history.pushState(null, "", location.href);
-
-      document.getElementById("display-user").textContent = `${participant.name} (${participant.mobile})`;
-      loginScreen.classList.add("hidden");
-      waitingScreen.classList.add("hidden");
-      quizScreen.classList.remove("hidden");
-
-      startReverseCountdown();
-      renderQuestion();
+// =========================================================
+// 1. FIT SCREEN (FULLSCREEN) HANDLER
+// =========================================================
+function enterFitScreen() {
+  const el = document.documentElement;
+  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+    if (el.requestFullscreen) {
+      el.requestFullscreen().then(() => {
+        fullscreenEnforced = true;
+        updateFitButtons(true);
+      }).catch(() => {});
+    } else if (el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+      fullscreenEnforced = true;
+      updateFitButtons(true);
     }
-  } catch (_) {
-    sessionStorage.removeItem(SESSION_KEY);
+  }
+}
+
+function updateFitButtons(isFull) {
+  const label = isFull ? "✓ Screen Fitted" : "⛶ Fit Screen";
+  if (fitScreenBtn) fitScreenBtn.textContent = label;
+  if (quizFitBtn) quizFitBtn.textContent = label;
+}
+
+if (fitScreenBtn) fitScreenBtn.addEventListener("click", enterFitScreen);
+if (quizFitBtn) quizFitBtn.addEventListener("click", enterFitScreen);
+
+document.addEventListener("fullscreenchange", () => {
+  const isFull = Boolean(document.fullscreenElement);
+  updateFitButtons(isFull);
+
+  // If user exited fullscreen during an active quiz -> eliminate immediately
+  if (isQuizActive && !isFinished && fullscreenEnforced && !isFull) {
+    eliminateUser("Exited Fit Screen mode or opened an overlay during the quiz.");
   }
 });
 
-function saveActiveSession() {
-  if (!isQuizActive || isFinished || !participant) return;
-  sessionStorage.setItem(
-    SESSION_KEY,
-    JSON.stringify({
-      status: "playing",
-      participant,
-      currentIndex,
-      score,
-      quizStartTimeMs,
-      quizEndTimeMs
-    })
-  );
-}
+// =========================================================
+// 2. ON LOAD: CHECK PERMANENT LOCK & IF QUIZ ALREADY STARTED
+// =========================================================
+window.addEventListener("DOMContentLoaded", async () => {
+  // Check if this device already played or was eliminated
+  const savedLock = localStorage.getItem(LOCK_KEY);
+  if (savedLock) {
+    const data = JSON.parse(savedLock);
+    participant = data.participant;
+    if (data.status === "eliminated") {
+      showEliminatedScreen(data.reason || "Previous session was disqualified.");
+      return;
+    } else if (data.status === "completed") {
+      showResultScreen(data.score, data.total, data.autoSubmitted);
+      return;
+    }
+  }
 
-// Anti-Cheat: Block Copy, Paste, Cut, Right-Click & Shortcuts
+  // Listen to global quiz state: block any login once Admin starts the quiz
+  db.ref("quizControl/status").on("value", (snapshot) => {
+    const status = snapshot.val();
+    if (status === "started" && !isWaiting && !isQuizActive && !isFinished) {
+      loginSubmitBtn.disabled = true;
+      loginSubmitBtn.textContent = "Quiz Already Started — Login Closed";
+      loginError.textContent = "The quiz has already started. New logins and retakes are not allowed.";
+    } else if (status !== "started" && !isWaiting && !isQuizActive && !isFinished) {
+      loginSubmitBtn.disabled = false;
+      loginSubmitBtn.textContent = "Enter Sacred Lobby";
+      loginError.textContent = "";
+    }
+  });
+});
+
+// =========================================================
+// 3. STRICT ANTI-CHEAT (NO TAB SWITCH, NO OVERLAYS, NO COPY)
+// =========================================================
 ["copy", "cut", "paste", "contextmenu"].forEach((evt) => {
   document.addEventListener(evt, (e) => e.preventDefault());
 });
@@ -106,33 +121,49 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F12") e.preventDefault();
 });
 
-// Anti-Cheat: Immediate Disqualification on Tab Switch or Window Blur
+// Tab switch / minimize / app switch detection
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && isQuizActive && !isFinished) {
-    eliminateUser("Tab switching or minimizing the browser is strictly prohibited.");
+    eliminateUser("Tab switching, minimizing, or background app activity is strictly prohibited.");
   }
 });
 
+// Window focus lost (catches Gemini Live floating bubble, split-screen, or notifications)
 window.addEventListener("blur", () => {
   if (isQuizActive && !isFinished) {
-    eliminateUser("Window focus lost. Leaving the quiz screen leads to immediate elimination.");
+    eliminateUser("Screen focus lost (floating assistant, overlay, or background tab detected).");
   }
 });
 
-// Prevent Browser Back Button (cannot go back to previous questions)
+// Browser Back Button block
 window.addEventListener("popstate", () => {
   if ((isWaiting || isQuizActive) && !isFinished) {
     history.pushState(null, "", location.href);
     if (isQuizActive) {
-      eliminateUser("Attempting to navigate back during the quiz is not permitted.");
+      eliminateUser("Navigating back during the quiz is strictly prohibited.");
     }
   }
 });
 
-// Login with Name + Mobile Number (Previously played players ARE allowed to play again)
+// =========================================================
+// 4. LOGIN VALIDATION (NO LATE LOGIN, NO DUPLICATE MOBILE)
+// =========================================================
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
+
+  // Trigger Fit Screen automatically on user click
+  enterFitScreen();
+
+  // Check if window is split-screen / shrunk (background screen must be clear)
+  const isSplitOrPopup =
+    window.innerWidth < screen.availWidth * 0.85 ||
+    window.innerHeight < screen.availHeight * 0.75;
+  if (isSplitOrPopup && !document.fullscreenElement) {
+    loginError.textContent =
+      "Please close all split-screens, background overlays (including Gemini Live), and tap 'Fit Screen' before entering.";
+    return;
+  }
 
   const name = document.getElementById("user-name").value.trim();
   const mobile = document.getElementById("user-mobile").value.trim();
@@ -143,22 +174,28 @@ loginForm.addEventListener("submit", async (e) => {
   }
 
   loginSubmitBtn.disabled = true;
-  loginSubmitBtn.textContent = "Entering...";
+  loginSubmitBtn.textContent = "Verifying...";
 
   try {
-    // Block only if this exact mobile number is currently mid-game in the active session
-    const existingSnap = await db.ref(`participants/${mobile}`).once("value");
-    if (existingSnap.exists()) {
-      const existingData = existingSnap.val();
-      if (existingData.status === "playing") {
-        loginError.textContent = "This mobile number is currently active in an ongoing quiz session.";
-        loginSubmitBtn.disabled = false;
-        loginSubmitBtn.textContent = "Enter Sacred Lobby";
-        return;
-      }
+    // 1. Reject immediately if Admin has already started the quiz
+    const controlSnap = await db.ref("quizControl/status").once("value");
+    if (controlSnap.val() === "started") {
+      loginError.textContent = "The quiz has already started! No further logins or retakes are permitted.";
+      loginSubmitBtn.textContent = "Quiz Already Started — Login Closed";
+      return;
     }
 
-    // Load questions from quiz.json
+    // 2. Reject duplicate mobile numbers
+    const existingSnap = await db.ref(`participants/${mobile}`).once("value");
+    if (existingSnap.exists()) {
+      loginError.textContent =
+        "Warning: This mobile number is already registered! Duplicate mobile numbers and retakes are not allowed.";
+      loginSubmitBtn.disabled = false;
+      loginSubmitBtn.textContent = "Enter Sacred Lobby";
+      return;
+    }
+
+    // 3. Load questions from quiz.json
     const response = await fetch("quiz.json", { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load quiz questions.");
     const data = await response.json();
@@ -172,9 +209,8 @@ loginForm.addEventListener("submit", async (e) => {
 
     questions = data.questions;
     participant = { name, mobile };
-    sessionStorage.removeItem(SESSION_KEY);
 
-    // Register / reset participant entry for this round
+    // Register participant in Firebase
     await db.ref(`participants/${mobile}`).set({
       name: name,
       mobile: mobile,
@@ -206,7 +242,7 @@ function enterWaitingLobby() {
     <strong>Registered Mobile:</strong> ${participant.mobile}
   `;
 
-  // Listen in real time for Admin's start signal + endTimeMs
+  // Wait for Admin's Start Quiz signal
   const controlRef = db.ref("quizControl");
   controlRef.on("value", (snapshot) => {
     const control = snapshot.val();
@@ -232,12 +268,24 @@ function startQuiz() {
   score = 0;
   quizStartTimeMs = Date.now();
 
+  if (document.fullscreenElement) {
+    fullscreenEnforced = true;
+  }
+
   if (Date.now() >= quizEndTimeMs) {
     completeQuiz(0, true);
     return;
   }
 
-  saveActiveSession();
+  // Permanently lock device so no retake or refresh-restart is allowed once started
+  localStorage.setItem(
+    LOCK_KEY,
+    JSON.stringify({
+      status: "eliminated",
+      reason: "Session interrupted or refreshed after the quiz started. Retakes are not allowed.",
+      participant
+    })
+  );
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "playing",
@@ -262,8 +310,7 @@ function startReverseCountdown() {
       timerEl.textContent = "Time Left: 00:00";
       clearInterval(countdownInterval);
       if (isQuizActive && !isFinished) {
-        const totalUsedMs = Date.now() - quizStartTimeMs;
-        completeQuiz(totalUsedMs, true);
+        completeQuiz(Date.now() - quizStartTimeMs, true);
       }
       return;
     }
@@ -285,9 +332,6 @@ function startReverseCountdown() {
 function renderQuestion() {
   selectedOptionIndex = null;
   selectionWarning.textContent = "";
-
-  // Persist current question index so a refresh stays right here
-  saveActiveSession();
 
   const currentQ = questions[currentIndex];
   const total = questions.length;
@@ -342,7 +386,6 @@ nextBtn.addEventListener("click", () => {
   currentIndex++;
 
   if (currentIndex < questions.length) {
-    saveActiveSession();
     renderQuestion();
   } else {
     completeQuiz(elapsedMs, false);
@@ -354,9 +397,21 @@ function eliminateUser(reason) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
-  sessionStorage.removeItem(SESSION_KEY);
+
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
 
   const elapsedMs = quizStartTimeMs ? Date.now() - quizStartTimeMs : 0;
+
+  localStorage.setItem(
+    LOCK_KEY,
+    JSON.stringify({
+      status: "eliminated",
+      reason,
+      participant
+    })
+  );
 
   if (participant) {
     db.ref(`participants/${participant.mobile}`).update({
@@ -390,7 +445,21 @@ function completeQuiz(finalElapsedMs, autoSubmitted = false) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
-  sessionStorage.removeItem(SESSION_KEY);
+
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+
+  localStorage.setItem(
+    LOCK_KEY,
+    JSON.stringify({
+      status: "completed",
+      score,
+      total: questions.length,
+      autoSubmitted,
+      participant
+    })
+  );
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "completed",
