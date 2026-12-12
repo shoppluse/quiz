@@ -1,0 +1,44 @@
+{
+  "questions": [
+    {
+      "question": "On which sacred battlefield was the Bhagavad Gita spoken by Lord Krishna to Arjuna?",
+      "options": [
+        "Hastinapura",
+        "Kurukshetra",
+        "Vrindavan",
+        "Dwarka"
+      ],
+      "correctIndex": 1
+    },
+    {
+      "question": "How many chapters (Adhyayas) are there in the Srimad Bhagavad Gita?",
+      "options": [
+        "12",
+        "16",
+        "18",
+        "24"
+      ],
+      "correctIndex": 2
+    },
+    {
+      "question": "According to Chapter 2 of the Bhagavad Gita, what is the true nature of the soul (Atman)?",
+      "options": [
+        "It is born with the body and perishes with it",
+        "It is eternal, indestructible, and unborn",
+        "It changes form every hundred years",
+        "It exists only during meditation"
+      ],
+      "correctIndex": 1
+    },
+    {
+      "question": "What does 'Nishkama Karma' teach in the Bhagavad Gita?",
+      "options": [
+        "Renouncing all duties and living in isolation",
+        "Working only for material rewards",
+        "Performing one's prescribed duty without attachment to the fruits of action",
+        "Waiting for others to complete your responsibilities"
+      ],
+      "correctIndex": 2
+    }
+  ]
+}
