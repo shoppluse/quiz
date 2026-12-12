@@ -18,13 +18,13 @@
     <header class="quiz-header">
       <div class="emblem" aria-hidden="true">ॐ</div>
       <h1>Quiz Command Center</h1>
-      <p class="subtitle">Admin Control & Live Team Leaderboard</p>
+      <p class="subtitle">Admin Control & Live Participant Leaderboard</p>
     </header>
 
     <!-- Admin Login Gate -->
     <section id="admin-auth-card" class="card" style="max-width: 440px; margin: 0 auto;">
       <h2>Admin Verification</h2>
-      <p class="instruction-note">Enter the Admin PIN to manage the quiz and view live rankings.</p>
+      <p class="instruction-note">Enter the Admin PIN to control the quiz and view live rankings.</p>
       <form id="admin-login-form">
         <div class="form-group">
           <label for="admin-pin">Admin PIN</label>
@@ -38,18 +38,25 @@
     <!-- Admin Dashboard -->
     <section id="admin-dashboard" class="card hidden">
       <div class="admin-controls">
-        <div>
+        <div class="status-group">
           <span class="badge badge-gold" id="quiz-global-status">Status: Waiting in Lobby</span>
+          <span class="badge badge-timer hidden" id="admin-countdown">Time Left: 00:00</span>
         </div>
+
         <div class="control-buttons">
+          <div class="duration-input-group">
+            <label for="quiz-duration">Duration (mins):</label>
+            <input type="number" id="quiz-duration" min="1" max="180" value="15" />
+          </div>
           <button id="start-quiz-btn" class="btn-primary btn-start">Start Quiz Now</button>
           <button id="reset-quiz-btn" class="btn-secondary">Reset Lobby & Scores</button>
         </div>
       </div>
 
-      <div class="leaderboard-header">
-        <h2>Live Team Leaderboard</h2>
-        <p class="instruction-note">Ranked automatically by Highest Correct Answers, then Fastest Time.</p>
+      <div class="legend-bar">
+        <span class="legend-item"><i class="dot dot-green"></i> Top 1 – 12 (Qualified)</span>
+        <span class="legend-item"><i class="dot dot-brown"></i> Rank 13 – 30 (Waitlist / Next Tier)</span>
+        <span class="legend-item"><i class="dot dot-red"></i> Rank 31+ & Eliminated</span>
       </div>
 
       <div class="table-wrapper">
@@ -57,9 +64,8 @@
           <thead>
             <tr>
               <th>Rank</th>
-              <th>Registered Team</th>
               <th>Participant Name</th>
-              <th>Mobile</th>
+              <th>Mobile Number</th>
               <th>Score</th>
               <th>Time Taken</th>
               <th>Status</th>
@@ -67,7 +73,7 @@
           </thead>
           <tbody id="leaderboard-body">
             <tr>
-              <td colspan="7" style="text-align:center; padding: 24px;">No teams registered yet.</td>
+              <td colspan="6" style="text-align:center; padding: 24px;">Waiting for participants to log in...</td>
             </tr>
           </tbody>
         </table>
