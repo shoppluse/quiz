@@ -1,8 +1,11 @@
 // =========================================================
-// SET TO `true` FOR TESTING (allows re-login & resubmission)
-// SET TO `false` BEFORE THE LIVE EVENT!
+// PRODUCTION MODE:
+// - Participants wait in lobby until Admin starts the quiz
+// - Zero new logins/intake allowed once Admin starts the quiz
+// - Duplicate mobile numbers & retakes blocked
+// - Tab switch or window exit = immediate disqualification
 // =========================================================
-const TESTING_MODE = true;
+const TESTING_MODE = false;
 
 let questions = [];
 let currentIndex = 0;
@@ -33,23 +36,38 @@ const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
-// Restore or clear session lock based on TESTING_MODE
+// Restore session lock & block intake immediately if Admin has already started the quiz
 window.addEventListener("DOMContentLoaded", () => {
-  if (TESTING_MODE) {
+  if (!TESTING_MODE) {
+    const savedLock = localStorage.getItem("gita_quiz_status");
+    if (savedLock) {
+      const data = JSON.parse(savedLock);
+      participant = data.participant;
+      if (data.status === "eliminated") {
+        showEliminatedScreen(data.reason || "Previous session was disqualified.");
+        return;
+      } else if (data.status === "completed") {
+        showResultScreen(data.score, data.total, data.autoSubmitted);
+        return;
+      }
+    }
+  } else {
     localStorage.removeItem("gita_quiz_status");
-    return;
   }
 
-  const savedLock = localStorage.getItem("gita_quiz_status");
-  if (savedLock) {
-    const data = JSON.parse(savedLock);
-    participant = data.participant;
-    if (data.status === "eliminated") {
-      showEliminatedScreen(data.reason || "Previous session was disqualified.");
-    } else if (data.status === "completed") {
-      showResultScreen(data.score, data.total, data.autoSubmitted);
+  // Real-time intake lock: once Admin starts the quiz, no one else can join
+  db.ref("quizControl/status").on("value", (snapshot) => {
+    const status = snapshot.val();
+    if (status === "started" && !isWaiting && !isQuizActive && !isFinished) {
+      loginSubmitBtn.disabled = true;
+      loginSubmitBtn.textContent = "Quiz Already Started — Intake Closed";
+      loginError.textContent = "The quiz has already started. No new participants can join.";
+    } else if (status !== "started" && !isWaiting && !isQuizActive && !isFinished) {
+      loginSubmitBtn.disabled = false;
+      loginSubmitBtn.textContent = "Enter Sacred Lobby";
+      loginError.textContent = "";
     }
-  }
+  });
 });
 
 // Anti-Cheat: Block Copy, Paste, Cut, Right-Click & Shortcuts
@@ -90,7 +108,7 @@ window.addEventListener("popstate", () => {
   }
 });
 
-// Login with Name + Mobile Number
+// Login with Name + Mobile Number (Strictly blocked once Admin starts)
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
@@ -107,18 +125,24 @@ loginForm.addEventListener("submit", async (e) => {
   loginSubmitBtn.textContent = "Verifying...";
 
   try {
-    // Only block duplicate mobile numbers when NOT in TESTING_MODE
-    if (!TESTING_MODE) {
-      const existingSnap = await db.ref(`participants/${mobile}`).once("value");
-      if (existingSnap.exists()) {
-        loginError.textContent = "This mobile number is already registered. Duplicate mobile numbers are not allowed.";
-        loginSubmitBtn.disabled = false;
-        loginSubmitBtn.textContent = "Enter Sacred Lobby";
-        return;
-      }
+    // 1. Block intake if Admin has already started the quiz
+    const controlSnap = await db.ref("quizControl/status").once("value");
+    if (controlSnap.val() === "started") {
+      loginError.textContent = "The quiz has already started! No further logins or intake allowed.";
+      loginSubmitBtn.textContent = "Quiz Already Started — Intake Closed";
+      return;
     }
 
-    // Load questions from quiz.json
+    // 2. Block duplicate mobile numbers
+    const existingSnap = await db.ref(`participants/${mobile}`).once("value");
+    if (existingSnap.exists()) {
+      loginError.textContent = "Warning: This mobile number is already registered! Duplicate mobile numbers are not allowed.";
+      loginSubmitBtn.disabled = false;
+      loginSubmitBtn.textContent = "Enter Sacred Lobby";
+      return;
+    }
+
+    // 3. Load questions from quiz.json (kept hidden until Admin starts)
     const response = await fetch("quiz.json", { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load quiz questions.");
     const data = await response.json();
@@ -133,7 +157,7 @@ loginForm.addEventListener("submit", async (e) => {
     questions = data.questions;
     participant = { name, mobile };
 
-    // Save/overwrite participant in Firebase keyed by mobile number
+    // 4. Register participant in Firebase as "waiting"
     await db.ref(`participants/${mobile}`).set({
       name: name,
       mobile: mobile,
@@ -152,11 +176,13 @@ loginForm.addEventListener("submit", async (e) => {
   }
 });
 
+// Participant stays on Waiting Page until Admin approves/starts
 function enterWaitingLobby() {
   isWaiting = true;
   history.pushState(null, "", location.href);
 
   loginScreen.classList.add("hidden");
+  quizScreen.classList.add("hidden");
   waitingScreen.classList.remove("hidden");
 
   document.getElementById("welcome-heading").textContent = `Welcome, ${participant.name}!`;
@@ -165,7 +191,7 @@ function enterWaitingLobby() {
     <strong>Registered Mobile:</strong> ${participant.mobile}
   `;
 
-  // Listen in real time for Admin's start signal + endTimeMs
+  // Listen in real time for Admin's start approval + endTimeMs
   const controlRef = db.ref("quizControl");
   controlRef.on("value", (snapshot) => {
     const control = snapshot.val();
@@ -191,7 +217,6 @@ function startQuiz() {
   score = 0;
   quizStartTimeMs = Date.now();
 
-  // Check if time already expired
   if (Date.now() >= quizEndTimeMs) {
     completeQuiz(0, true);
     return;
@@ -298,7 +323,6 @@ nextBtn.addEventListener("click", () => {
 
   const elapsedMs = Date.now() - quizStartTimeMs;
 
-  // Live update to Admin Board after every question
   db.ref(`participants/${participant.mobile}`).update({
     score: score,
     answeredCount: currentIndex + 1,
