@@ -1,6 +1,11 @@
+// =========================================================
+// PRODUCTION MODE:
+// - Participants wait in lobby until Admin starts the quiz
+// - Zero new logins/intake allowed once Admin starts the quiz
+// - Duplicate mobile numbers & retakes blocked
+// - Tab switch or window exit = immediate disqualification
+// =========================================================
 const TESTING_MODE = false;
-const ACTIVE_SESSION_KEY = "gita_active_quiz_progress";
-const PERMANENT_LOCK_KEY = "gita_quiz_status";
 
 let questions = [];
 let currentIndex = 0;
@@ -26,7 +31,6 @@ const loginError = document.getElementById("login-error");
 const loginSubmitBtn = document.getElementById("login-submit-btn");
 const fitScreenBtn = document.getElementById("fit-screen-btn");
 const quizFitBtn = document.getElementById("quiz-fit-btn");
-
 const questionText = document.getElementById("question-text");
 const optionsContainer = document.getElementById("options-container");
 const questionCounter = document.getElementById("question-counter");
@@ -35,7 +39,7 @@ const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
 // =========================================================
-// 1. FIT SCREEN (FULLSCREEN) HANDLER
+// FIT SCREEN (FULLSCREEN) HANDLER
 // =========================================================
 function toggleFitScreen() {
   const el = document.documentElement;
@@ -67,73 +71,10 @@ document.addEventListener("fullscreenchange", () => {
   updateFitButtons(Boolean(document.fullscreenElement));
 });
 
-// Save active quiz state so refreshing keeps the user on the exact same question
-function saveActiveProgress() {
-  if (!isQuizActive || isFinished || !participant) return;
-  sessionStorage.setItem(
-    ACTIVE_SESSION_KEY,
-    JSON.stringify({
-      status: "playing",
-      participant,
-      questions,
-      currentIndex,
-      score,
-      quizStartTimeMs,
-      quizEndTimeMs
-    })
-  );
-}
-
-// =========================================================
-// 2. ON LOAD: RESUME SAME QUESTION ON REFRESH OR CHECK LOCKS
-// =========================================================
-window.addEventListener("DOMContentLoaded", async () => {
-  // 1. Check if the user refreshed mid-quiz -> restore exact same question
-  const activeRaw = sessionStorage.getItem(ACTIVE_SESSION_KEY);
-  if (activeRaw) {
-    try {
-      const saved = JSON.parse(activeRaw);
-      if (saved && saved.status === "playing" && saved.participant && Array.isArray(saved.questions)) {
-        const controlSnap = await db.ref("quizControl").once("value");
-        const control = controlSnap.val();
-
-        if (control && control.status === "started") {
-          questions = saved.questions;
-          participant = saved.participant;
-          currentIndex = saved.currentIndex || 0;
-          score = saved.score || 0;
-          quizStartTimeMs = saved.quizStartTimeMs || Date.now();
-          quizEndTimeMs = control.endTimeMs || saved.quizEndTimeMs;
-
-          if (Date.now() >= quizEndTimeMs) {
-            completeQuiz(Date.now() - quizStartTimeMs, true);
-            return;
-          }
-
-          isWaiting = false;
-          isQuizActive = true;
-          history.pushState(null, "", location.href);
-
-          document.getElementById("display-user").textContent = `${participant.name} (${participant.mobile})`;
-          loginScreen.classList.add("hidden");
-          waitingScreen.classList.add("hidden");
-          quizScreen.classList.remove("hidden");
-
-          startReverseCountdown();
-          renderQuestion();
-          return;
-        } else {
-          sessionStorage.removeItem(ACTIVE_SESSION_KEY);
-        }
-      }
-    } catch (_) {
-      sessionStorage.removeItem(ACTIVE_SESSION_KEY);
-    }
-  }
-
-  // 2. Check permanent lock (completed or eliminated)
+// Restore session lock & block intake immediately if Admin has already started the quiz
+window.addEventListener("DOMContentLoaded", () => {
   if (!TESTING_MODE) {
-    const savedLock = localStorage.getItem(PERMANENT_LOCK_KEY);
+    const savedLock = localStorage.getItem("gita_quiz_status");
     if (savedLock) {
       const data = JSON.parse(savedLock);
       participant = data.participant;
@@ -146,10 +87,10 @@ window.addEventListener("DOMContentLoaded", async () => {
       }
     }
   } else {
-    localStorage.removeItem(PERMANENT_LOCK_KEY);
+    localStorage.removeItem("gita_quiz_status");
   }
 
-  // 3. Real-time intake lock: once Admin starts the quiz, no new logins allowed
+  // Real-time intake lock: once Admin starts the quiz, no one else can join
   db.ref("quizControl/status").on("value", (snapshot) => {
     const status = snapshot.val();
     if (status === "started" && !isWaiting && !isQuizActive && !isFinished) {
@@ -164,9 +105,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
 });
 
-// =========================================================
-// 3. ANTI-CHEAT (TAB SWITCH ELIMINATION & NO GOING BACK)
-// =========================================================
+// Anti-Cheat: Block Copy, Paste, Cut, Right-Click & Shortcuts
 ["copy", "cut", "paste", "contextmenu"].forEach((evt) => {
   document.addEventListener(evt, (e) => e.preventDefault());
 });
@@ -181,6 +120,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F12") e.preventDefault();
 });
 
+// Anti-Cheat: Eliminate on Tab Switch or Window Blur
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && isQuizActive && !isFinished) {
     eliminateUser("Tab switching or minimizing the browser is strictly prohibited.");
@@ -193,6 +133,7 @@ window.addEventListener("blur", () => {
   }
 });
 
+// Prevent Browser Back Button
 window.addEventListener("popstate", () => {
   if ((isWaiting || isQuizActive) && !isFinished) {
     history.pushState(null, "", location.href);
@@ -202,9 +143,7 @@ window.addEventListener("popstate", () => {
   }
 });
 
-// =========================================================
-// 4. LOGIN & WAITING LOBBY
-// =========================================================
+// Login with Name + Mobile Number (Strictly blocked once Admin starts)
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
@@ -221,6 +160,7 @@ loginForm.addEventListener("submit", async (e) => {
   loginSubmitBtn.textContent = "Verifying...";
 
   try {
+    // 1. Block intake if Admin has already started the quiz
     const controlSnap = await db.ref("quizControl/status").once("value");
     if (controlSnap.val() === "started") {
       loginError.textContent = "The quiz has already started! No further logins or intake allowed.";
@@ -228,6 +168,7 @@ loginForm.addEventListener("submit", async (e) => {
       return;
     }
 
+    // 2. Block duplicate mobile numbers
     const existingSnap = await db.ref(`participants/${mobile}`).once("value");
     if (existingSnap.exists()) {
       loginError.textContent = "Warning: This mobile number is already registered! Duplicate mobile numbers are not allowed.";
@@ -236,6 +177,7 @@ loginForm.addEventListener("submit", async (e) => {
       return;
     }
 
+    // 3. Load questions from quiz.json (kept hidden until Admin starts)
     const response = await fetch("quiz.json", { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load quiz questions.");
     const data = await response.json();
@@ -250,6 +192,7 @@ loginForm.addEventListener("submit", async (e) => {
     questions = data.questions;
     participant = { name, mobile };
 
+    // 4. Register participant in Firebase as "waiting"
     await db.ref(`participants/${mobile}`).set({
       name: name,
       mobile: mobile,
@@ -268,6 +211,7 @@ loginForm.addEventListener("submit", async (e) => {
   }
 });
 
+// Participant stays on Waiting Page until Admin approves/starts
 function enterWaitingLobby() {
   isWaiting = true;
   history.pushState(null, "", location.href);
@@ -282,6 +226,7 @@ function enterWaitingLobby() {
     <strong>Registered Mobile:</strong> ${participant.mobile}
   `;
 
+  // Listen in real time for Admin's start approval + endTimeMs
   const controlRef = db.ref("quizControl");
   controlRef.on("value", (snapshot) => {
     const control = snapshot.val();
@@ -312,7 +257,16 @@ function startQuiz() {
     return;
   }
 
-  saveActiveProgress();
+  if (!TESTING_MODE) {
+    localStorage.setItem(
+      "gita_quiz_status",
+      JSON.stringify({
+        status: "eliminated",
+        reason: "Page was refreshed or closed before completing the assessment.",
+        participant
+      })
+    );
+  }
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "playing",
@@ -360,9 +314,6 @@ function startReverseCountdown() {
 function renderQuestion() {
   selectedOptionIndex = null;
   selectionWarning.textContent = "";
-
-  // Persist current question index so a page refresh stays on this exact question
-  saveActiveProgress();
 
   const currentQ = questions[currentIndex];
   const total = questions.length;
@@ -417,7 +368,6 @@ nextBtn.addEventListener("click", () => {
   currentIndex++;
 
   if (currentIndex < questions.length) {
-    saveActiveProgress();
     renderQuestion();
   } else {
     completeQuiz(elapsedMs, false);
@@ -429,13 +379,12 @@ function eliminateUser(reason) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
-  sessionStorage.removeItem(ACTIVE_SESSION_KEY);
 
   const elapsedMs = quizStartTimeMs ? Date.now() - quizStartTimeMs : 0;
 
   if (!TESTING_MODE) {
     localStorage.setItem(
-      PERMANENT_LOCK_KEY,
+      "gita_quiz_status",
       JSON.stringify({
         status: "eliminated",
         reason,
@@ -476,11 +425,10 @@ function completeQuiz(finalElapsedMs, autoSubmitted = false) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
-  sessionStorage.removeItem(ACTIVE_SESSION_KEY);
 
   if (!TESTING_MODE) {
     localStorage.setItem(
-      PERMANENT_LOCK_KEY,
+      "gita_quiz_status",
       JSON.stringify({
         status: "completed",
         score,
