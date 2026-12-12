@@ -19,6 +19,7 @@
       <div class="emblem" aria-hidden="true">ॐ</div>
       <h1>Bhagavad Gita Quiz</h1>
       <p class="subtitle">Sacred Wisdom Assessment</p>
+      <button type="button" id="fit-screen-btn" class="btn-fit-screen">⛶ Fit Screen</button>
     </header>
 
     <!-- 1. LOGIN / REGISTRATION SCREEN -->
@@ -31,7 +32,8 @@
       <div class="rules-box">
         <h3>Strict Assessment Guidelines</h3>
         <ul>
-          <li>After logging in, remain on this screen until the Admin starts the quiz.</li>
+          <li>Tap <strong>Fit Screen</strong> above for full-screen focus, then remain on the waiting screen until the Admin starts the quiz.</li>
+          <li>No new logins or intake are allowed once the Admin starts the quiz.</li>
           <li>Once started, a reverse countdown timer will run and you cannot go back to previous questions.</li>
           <li><strong>Switching tabs, minimizing, or leaving this window</strong> results in immediate elimination.</li>
           <li>Copy, paste, and right-click are strictly disabled.</li>
@@ -77,7 +79,10 @@
     <section id="quiz-screen" class="card hidden">
       <div class="quiz-meta">
         <span id="display-user" class="badge"></span>
-        <span id="timer-display" class="badge badge-timer">Time Left: 00:00</span>
+        <div class="meta-right">
+          <button type="button" id="quiz-fit-btn" class="btn-fit-small">⛶ Fit Screen</button>
+          <span id="timer-display" class="badge badge-timer">Time Left: 00:00</span>
+        </div>
       </div>
 
       <div class="progress-wrapper">
