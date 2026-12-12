@@ -1,49 +1,17 @@
-// 30 Separate Team Access Codes (Team size is never displayed anywhere)
-const TEAM_CODES = {
-  "GITA-T01": "Team A",
-  "GITA-T02": "Team B",
-  "GITA-T03": "Team C",
-  "GITA-T04": "Team D",
-  "GITA-T05": "Team E",
-  "GITA-T06": "Team F",
-  "GITA-T07": "Team G",
-  "GITA-T08": "Team H",
-  "GITA-T09": "Team I",
-  "GITA-T10": "Team J",
-  "GITA-T11": "Team K",
-  "GITA-T12": "Team L",
-  "GITA-T13": "Team M",
-  "GITA-T14": "Team N",
-  "GITA-T15": "Team O",
-  "GITA-T16": "Team P",
-  "GITA-T17": "Team Q",
-  "GITA-T18": "Team R",
-  "GITA-T19": "Team S",
-  "GITA-T20": "Team T",
-  "GITA-T21": "Team U",
-  "GITA-T22": "Team V",
-  "GITA-T23": "Team W",
-  "GITA-T24": "Team X",
-  "GITA-T25": "Team Y",
-  "GITA-T26": "Team Z",
-  "GITA-T27": "Team AA",
-  "GITA-T28": "Team AB",
-  "GITA-T29": "Team AC",
-  "GITA-T30": "Team AD"
-};
-
 let questions = [];
 let currentIndex = 0;
 let selectedOptionIndex = null;
 let score = 0;
+let isWaiting = false;
 let isQuizActive = false;
 let isFinished = false;
 let participant = null;
 let timerInterval = null;
-let secondsElapsed = 0;
+let quizStartTimeMs = 0;
 
 // DOM Elements
 const loginScreen = document.getElementById("login-screen");
+const waitingScreen = document.getElementById("waiting-screen");
 const quizScreen = document.getElementById("quiz-screen");
 const eliminatedScreen = document.getElementById("eliminated-screen");
 const resultScreen = document.getElementById("result-screen");
@@ -57,7 +25,7 @@ const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
-// 1. Check if user already attempted/eliminated on this browser
+// Restore lock if already eliminated or completed on this device
 window.addEventListener("DOMContentLoaded", () => {
   const savedLock = localStorage.getItem("gita_quiz_status");
   if (savedLock) {
@@ -71,11 +39,9 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 });
 
-// 2. Disable Copy, Paste, Cut, Right-Click & Dev Shortcuts
+// Anti-Cheat: Block Copy, Paste, Cut, Right-Click & Shortcuts
 ["copy", "cut", "paste", "contextmenu"].forEach((evt) => {
-  document.addEventListener(evt, (e) => {
-    e.preventDefault();
-  });
+  document.addEventListener(evt, (e) => e.preventDefault());
 });
 
 document.addEventListener("keydown", (e) => {
@@ -85,12 +51,10 @@ document.addEventListener("keydown", (e) => {
   ) {
     e.preventDefault();
   }
-  if (e.key === "F12") {
-    e.preventDefault();
-  }
+  if (e.key === "F12") e.preventDefault();
 });
 
-// 3. Anti-Cheat: Detect Tab Switch or Window Blur
+// Anti-Cheat: Eliminate on Tab Switch or Window Blur (during active quiz)
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && isQuizActive && !isFinished) {
     eliminateUser("Tab switching or minimizing the browser is strictly prohibited.");
@@ -103,15 +67,17 @@ window.addEventListener("blur", () => {
   }
 });
 
-// 4. Prevent Browser Back Button once quiz starts
+// Prevent Browser Back Button
 window.addEventListener("popstate", () => {
-  if (isQuizActive && !isFinished) {
+  if ((isWaiting || isQuizActive) && !isFinished) {
     history.pushState(null, "", location.href);
-    eliminateUser("Attempting to navigate back during the quiz is not permitted.");
+    if (isQuizActive) {
+      eliminateUser("Attempting to navigate back during the quiz is not permitted.");
+    }
   }
 });
 
-// 5. Handle Login & Load quiz.json
+// Registration Submit -> Enter Waiting Lobby
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
@@ -148,21 +114,56 @@ loginForm.addEventListener("submit", async (e) => {
       code
     };
 
-    startQuiz();
+    // Register team in Firebase Realtime Database
+    await db.ref(`teams/${code}`).set({
+      code: code,
+      teamName: TEAM_CODES[code],
+      participantName: name,
+      mobile: mobile,
+      status: "waiting",
+      score: 0,
+      totalQuestions: questions.length,
+      timeTakenMs: 0,
+      registeredAt: firebase.database.ServerValue.TIMESTAMP
+    });
+
+    enterWaitingLobby();
   } catch (err) {
-    loginError.textContent = "Error loading quiz.json. Please run via a local server or web host.";
+    loginError.textContent = "Connection error. Check Firebase rules or run via a web server.";
   }
 });
 
+function enterWaitingLobby() {
+  isWaiting = true;
+  history.pushState(null, "", location.href);
+
+  loginScreen.classList.add("hidden");
+  waitingScreen.classList.remove("hidden");
+
+  document.getElementById("waiting-details").innerHTML = `
+    <strong>Participant:</strong> ${participant.name}<br>
+    <strong>Mobile:</strong> ${participant.mobile}<br>
+    <strong>Registered Team:</strong> ${participant.team}
+  `;
+
+  // Listen in real time for Admin's "start" signal
+  const stateRef = db.ref("quizControl/status");
+  stateRef.on("value", (snapshot) => {
+    const status = snapshot.val();
+    if (status === "started" && isWaiting && !isQuizActive && !isFinished) {
+      stateRef.off();
+      startQuiz();
+    }
+  });
+}
+
 function startQuiz() {
+  isWaiting = false;
   isQuizActive = true;
   currentIndex = 0;
   score = 0;
+  quizStartTimeMs = Date.now();
 
-  // Lock history state so Back button cannot leave
-  history.pushState(null, "", location.href);
-
-  // Mark session as active in localStorage
   localStorage.setItem(
     "gita_quiz_status",
     JSON.stringify({
@@ -172,10 +173,15 @@ function startQuiz() {
     })
   );
 
+  db.ref(`teams/${participant.code}`).update({
+    status: "playing",
+    startedAt: quizStartTimeMs
+  });
+
   document.getElementById("display-user").textContent = participant.name;
   document.getElementById("display-team").textContent = participant.team;
 
-  loginScreen.classList.add("hidden");
+  waitingScreen.classList.add("hidden");
   quizScreen.classList.remove("hidden");
 
   startTimer();
@@ -185,11 +191,11 @@ function startQuiz() {
 function startTimer() {
   const timerEl = document.getElementById("timer-display");
   timerInterval = setInterval(() => {
-    secondsElapsed++;
-    const mins = String(Math.floor(secondsElapsed / 60)).padStart(2, "0");
-    const secs = String(secondsElapsed % 60).padStart(2, "0");
+    const elapsedSec = Math.floor((Date.now() - quizStartTimeMs) / 1000);
+    const mins = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+    const secs = String(elapsedSec % 60).padStart(2, "0");
     timerEl.textContent = `${mins}:${secs}`;
-  }, 1000);
+  }, 500);
 }
 
 function renderQuestion() {
@@ -235,16 +241,27 @@ nextBtn.addEventListener("click", () => {
     return;
   }
 
-  if (selectedOptionIndex === questions[currentIndex].correctIndex) {
+  const isCorrect = selectedOptionIndex === questions[currentIndex].correctIndex;
+  if (isCorrect) {
     score++;
   }
+
+  const elapsedMs = Date.now() - quizStartTimeMs;
+
+  // Update live progress to Admin Leaderboard after every question
+  db.ref(`teams/${participant.code}`).update({
+    score: score,
+    answeredCount: currentIndex + 1,
+    timeTakenMs: elapsedMs,
+    lastAnsweredAt: firebase.database.ServerValue.TIMESTAMP
+  });
 
   currentIndex++;
 
   if (currentIndex < questions.length) {
     renderQuestion();
   } else {
-    completeQuiz();
+    completeQuiz(elapsedMs);
   }
 });
 
@@ -253,6 +270,8 @@ function eliminateUser(reason) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(timerInterval);
+
+  const elapsedMs = quizStartTimeMs ? Date.now() - quizStartTimeMs : 0;
 
   localStorage.setItem(
     "gita_quiz_status",
@@ -263,11 +282,20 @@ function eliminateUser(reason) {
     })
   );
 
+  if (participant) {
+    db.ref(`teams/${participant.code}`).update({
+      status: "eliminated",
+      eliminationReason: reason,
+      timeTakenMs: elapsedMs
+    });
+  }
+
   showEliminatedScreen(reason);
 }
 
 function showEliminatedScreen(reason) {
   loginScreen.classList.add("hidden");
+  waitingScreen.classList.add("hidden");
   quizScreen.classList.add("hidden");
   resultScreen.classList.add("hidden");
   eliminatedScreen.classList.remove("hidden");
@@ -282,7 +310,7 @@ function showEliminatedScreen(reason) {
   }
 }
 
-function completeQuiz() {
+function completeQuiz(finalElapsedMs) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(timerInterval);
@@ -297,11 +325,20 @@ function completeQuiz() {
     })
   );
 
+  db.ref(`teams/${participant.code}`).update({
+    status: "completed",
+    score: score,
+    totalQuestions: questions.length,
+    timeTakenMs: finalElapsedMs,
+    completedAt: firebase.database.ServerValue.TIMESTAMP
+  });
+
   showResultScreen(score, questions.length);
 }
 
 function showResultScreen(finalScore, totalQuestions) {
   loginScreen.classList.add("hidden");
+  waitingScreen.classList.add("hidden");
   quizScreen.classList.add("hidden");
   eliminatedScreen.classList.add("hidden");
   resultScreen.classList.remove("hidden");
