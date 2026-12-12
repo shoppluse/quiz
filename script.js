@@ -4,8 +4,12 @@
 // - Zero new logins/intake allowed once Admin starts the quiz
 // - Duplicate mobile numbers & retakes blocked
 // - Tab switch or window exit = immediate disqualification
+// - Refresh keeps the user on the same page (lobby / result / eliminated)
 // =========================================================
 const TESTING_MODE = false;
+
+const STORAGE_KEY = "gita_quiz_status";
+const INTAKE_CLOSED_MSG = "The quiz has already started. No new participants can join.";
 
 let questions = [];
 let currentIndex = 0;
@@ -36,41 +40,157 @@ const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
-// Restore session lock & block intake immediately if Admin has already started the quiz
-window.addEventListener("DOMContentLoaded", () => {
-  if (!TESTING_MODE) {
-    const savedLock = localStorage.getItem("gita_quiz_status");
-    if (savedLock) {
-      const data = JSON.parse(savedLock);
-      participant = data.participant;
-      if (data.status === "eliminated") {
-        showEliminatedScreen(data.reason || "Previous session was disqualified.");
-        return;
-      } else if (data.status === "completed") {
-        showResultScreen(data.score, data.total, data.autoSubmitted);
+// ---------------------------------------------------------
+// Session helpers (localStorage)
+// ---------------------------------------------------------
+function saveSession(data) {
+  if (TESTING_MODE) return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch (e) {}
+}
+
+function loadSession() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY));
+  } catch (e) {
+    return null;
+  }
+}
+
+function clearSession() {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (e) {}
+}
+
+async function loadQuestions() {
+  const response = await fetch("quiz.json", { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error("Could not load quiz questions.");
+  }
+  const data = await response.json();
+  if (!Array.isArray(data.questions) || data.questions.length === 0) {
+    const err = new Error("No questions found in quiz.json.");
+    err.userMessage = "No questions found in quiz.json.";
+    throw err;
+  }
+  return data.questions;
+}
+
+// ---------------------------------------------------------
+// Init: restore session on page load / refresh
+// ---------------------------------------------------------
+async function init() {
+  if (TESTING_MODE) {
+    clearSession();
+  } else {
+    const saved = loadSession();
+
+    if (saved && saved.participant) {
+      participant = saved.participant;
+
+      // Refreshed or closed during the quiz -> eliminated (also sync to Firebase)
+      if (saved.status === "eliminated") {
+        db.ref(`participants/${participant.mobile}`)
+          .once("value")
+          .then((snap) => {
+            if (snap.exists() && snap.val().status === "playing") {
+              db.ref(`participants/${participant.mobile}`).update({
+                status: "eliminated",
+                eliminationReason: saved.reason || "Page was refreshed during the quiz."
+              });
+            }
+          })
+          .catch(() => {});
+        showEliminatedScreen(saved.reason || "Previous session was disqualified.");
         return;
       }
+
+      // Finished -> stay on result page
+      if (saved.status === "completed") {
+        showResultScreen(saved.score, saved.total, saved.autoSubmitted);
+        return;
+      }
+
+      // Was in lobby -> go back to lobby (no re-registration needed)
+      if (saved.status === "waiting") {
+        try {
+          const snap = await db.ref(`participants/${participant.mobile}`).once("value");
+
+          if (snap.exists()) {
+            const remote = snap.val();
+
+            // Server already knows this participant finished / was removed from play
+            if (remote.status === "eliminated") {
+              saveSession({
+                status: "eliminated",
+                reason: remote.eliminationReason || "Previous session was disqualified.",
+                participant
+              });
+              showEliminatedScreen(remote.eliminationReason || "Previous session was disqualified.");
+              return;
+            }
+            if (remote.status === "completed") {
+              const total = remote.totalQuestions || 0;
+              saveSession({
+                status: "completed",
+                score: remote.score || 0,
+                total,
+                autoSubmitted: false,
+                participant
+              });
+              showResultScreen(remote.score || 0, total, false);
+              return;
+            }
+
+            questions = await loadQuestions();
+            enterWaitingLobby();
+            return;
+          }
+
+          // Admin deleted / reset this participant -> start fresh
+          clearSession();
+          participant = null;
+        } catch (err) {
+          // Keep the saved session so a later refresh can retry
+          participant = null;
+          loginError.textContent = "Connection problem. Please refresh to rejoin the lobby.";
+        }
+      }
     }
-  } else {
-    localStorage.removeItem("gita_quiz_status");
   }
 
-  // Real-time intake lock: once Admin starts the quiz, no one else can join
+  // Real-time intake lock (only matters for people still on the login screen)
   db.ref("quizControl/status").on("value", (snapshot) => {
     const status = snapshot.val();
-    if (status === "started" && !isWaiting && !isQuizActive && !isFinished) {
+    if (isWaiting || isQuizActive || isFinished) return;
+
+    if (status === "started") {
       loginSubmitBtn.disabled = true;
       loginSubmitBtn.textContent = "Quiz Already Started — Intake Closed";
-      loginError.textContent = "The quiz has already started. No new participants can join.";
-    } else if (status !== "started" && !isWaiting && !isQuizActive && !isFinished) {
+      loginError.textContent = INTAKE_CLOSED_MSG;
+    } else {
       loginSubmitBtn.disabled = false;
       loginSubmitBtn.textContent = "Enter Sacred Lobby";
-      loginError.textContent = "";
+      // Only clear our own lock message, not other errors
+      if (loginError.textContent === INTAKE_CLOSED_MSG) {
+        loginError.textContent = "";
+      }
     }
   });
-});
+}
 
+// Works even if the script loads after DOMContentLoaded has already fired
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", init);
+} else {
+  init();
+}
+
+// ---------------------------------------------------------
 // Anti-Cheat: Block Copy, Paste, Cut, Right-Click & Shortcuts
+// ---------------------------------------------------------
 ["copy", "cut", "paste", "contextmenu"].forEach((evt) => {
   document.addEventListener(evt, (e) => e.preventDefault());
 });
@@ -108,7 +228,9 @@ window.addEventListener("popstate", () => {
   }
 });
 
+// ---------------------------------------------------------
 // Login with Name + Mobile Number (Strictly blocked once Admin starts)
+// ---------------------------------------------------------
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
@@ -136,25 +258,15 @@ loginForm.addEventListener("submit", async (e) => {
     // 2. Block duplicate mobile numbers
     const existingSnap = await db.ref(`participants/${mobile}`).once("value");
     if (existingSnap.exists()) {
-      loginError.textContent = "Warning: This mobile number is already registered! Duplicate mobile numbers are not allowed.";
+      loginError.textContent =
+        "Warning: This mobile number is already registered! Duplicate mobile numbers are not allowed.";
       loginSubmitBtn.disabled = false;
       loginSubmitBtn.textContent = "Enter Sacred Lobby";
       return;
     }
 
     // 3. Load questions from quiz.json (kept hidden until Admin starts)
-    const response = await fetch("quiz.json", { cache: "no-store" });
-    if (!response.ok) throw new Error("Could not load quiz questions.");
-    const data = await response.json();
-
-    if (!Array.isArray(data.questions) || data.questions.length === 0) {
-      loginError.textContent = "No questions found in quiz.json.";
-      loginSubmitBtn.disabled = false;
-      loginSubmitBtn.textContent = "Enter Sacred Lobby";
-      return;
-    }
-
-    questions = data.questions;
+    questions = await loadQuestions();
     participant = { name, mobile };
 
     // 4. Register participant in Firebase as "waiting"
@@ -168,21 +280,30 @@ loginForm.addEventListener("submit", async (e) => {
       registeredAt: firebase.database.ServerValue.TIMESTAMP
     });
 
+    // 5. Remember lobby state so a refresh returns here (not to login)
+    saveSession({ status: "waiting", participant });
+
     enterWaitingLobby();
   } catch (err) {
-    loginError.textContent = "Connection error. Please check your internet or Firebase rules.";
+    participant = null;
+    loginError.textContent =
+      err.userMessage || "Connection error. Please check your internet or Firebase rules.";
     loginSubmitBtn.disabled = false;
     loginSubmitBtn.textContent = "Enter Sacred Lobby";
   }
 });
 
-// Participant stays on Waiting Page until Admin approves/starts
+// ---------------------------------------------------------
+// Waiting lobby: participant stays here until Admin starts
+// ---------------------------------------------------------
 function enterWaitingLobby() {
   isWaiting = true;
   history.pushState(null, "", location.href);
 
   loginScreen.classList.add("hidden");
   quizScreen.classList.add("hidden");
+  eliminatedScreen.classList.add("hidden");
+  resultScreen.classList.add("hidden");
   waitingScreen.classList.remove("hidden");
 
   document.getElementById("welcome-heading").textContent = `Welcome, ${participant.name}!`;
@@ -222,16 +343,12 @@ function startQuiz() {
     return;
   }
 
-  if (!TESTING_MODE) {
-    localStorage.setItem(
-      "gita_quiz_status",
-      JSON.stringify({
-        status: "eliminated",
-        reason: "Page was refreshed or closed before completing the assessment.",
-        participant
-      })
-    );
-  }
+  // Lock: if the page is refreshed or closed mid-quiz, user is eliminated on return
+  saveSession({
+    status: "eliminated",
+    reason: "Page was refreshed or closed before completing the assessment.",
+    participant
+  });
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "playing",
@@ -339,6 +456,9 @@ nextBtn.addEventListener("click", () => {
   }
 });
 
+// ---------------------------------------------------------
+// Elimination
+// ---------------------------------------------------------
 function eliminateUser(reason) {
   if (isFinished) return;
   isFinished = true;
@@ -347,16 +467,11 @@ function eliminateUser(reason) {
 
   const elapsedMs = quizStartTimeMs ? Date.now() - quizStartTimeMs : 0;
 
-  if (!TESTING_MODE) {
-    localStorage.setItem(
-      "gita_quiz_status",
-      JSON.stringify({
-        status: "eliminated",
-        reason,
-        participant
-      })
-    );
-  }
+  saveSession({
+    status: "eliminated",
+    reason,
+    participant
+  });
 
   if (participant) {
     db.ref(`participants/${participant.mobile}`).update({
@@ -385,24 +500,23 @@ function showEliminatedScreen(reason) {
   }
 }
 
+// ---------------------------------------------------------
+// Completion
+// ---------------------------------------------------------
 function completeQuiz(finalElapsedMs, autoSubmitted = false) {
   if (isFinished) return;
   isFinished = true;
   isQuizActive = false;
+  isWaiting = false;
   clearInterval(countdownInterval);
 
-  if (!TESTING_MODE) {
-    localStorage.setItem(
-      "gita_quiz_status",
-      JSON.stringify({
-        status: "completed",
-        score,
-        total: questions.length,
-        autoSubmitted,
-        participant
-      })
-    );
-  }
+  saveSession({
+    status: "completed",
+    score,
+    total: questions.length,
+    autoSubmitted,
+    participant
+  });
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "completed",
