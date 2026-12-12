@@ -434,7 +434,3 @@ function showResultScreen(finalScore, totalQuestions, autoSubmitted = false) {
     `;
   }
 }
-
-see this is the code 
-    whe done refresh it should stay in the same page 
-        it should not go bact to the starting page
