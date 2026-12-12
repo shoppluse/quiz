@@ -17,7 +17,6 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  /* Prevent text selection across the entire quiz */
   -webkit-user-select: none;
   -moz-user-select: none;
   -ms-user-select: none;
@@ -154,7 +153,6 @@ h2 {
   font-family: inherit;
   background: #fffdf9;
   transition: border-color 0.2s;
-  /* Allow typing inside inputs */
   -webkit-user-select: text;
   user-select: text;
 }
@@ -192,6 +190,35 @@ h2 {
   min-height: 20px;
   margin-bottom: 6px;
   font-weight: 500;
+}
+
+/* Waiting Lobby Animation */
+.pulse-ring {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  background: var(--gold-soft);
+  border: 2px solid var(--saffron);
+  color: var(--saffron);
+  font-family: 'Cinzel', serif;
+  font-size: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: gentlePulse 2s infinite ease-in-out;
+}
+
+@keyframes gentlePulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(200, 109, 31, 0.35); }
+  50% { transform: scale(1.05); box-shadow: 0 0 0 12px rgba(200, 109, 31, 0); }
+}
+
+.waiting-warning {
+  margin-top: 14px;
+  font-size: 0.84rem;
+  color: var(--saffron-dark);
+  font-weight: 600;
 }
 
 /* Quiz Screen */
@@ -375,6 +402,7 @@ h2 {
   font-size: 0.88rem;
   color: var(--text-muted);
   line-height: 1.6;
+  text-align: left;
 }
 
 .lock-note {
@@ -382,4 +410,108 @@ h2 {
   font-size: 0.82rem;
   color: var(--danger);
   font-weight: 600;
+}
+
+/* Admin Panel Layout */
+.admin-container {
+  max-width: 960px;
+}
+
+.admin-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 18px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--gold-border);
+}
+
+.control-buttons {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-start {
+  width: auto;
+  margin-top: 0;
+  padding: 10px 22px;
+}
+
+.btn-start:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  padding: 10px 18px;
+  background: #ffffff;
+  color: var(--danger);
+  border: 1.5px solid var(--danger);
+  border-radius: 10px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-secondary:hover {
+  background: var(--danger-bg);
+}
+
+.table-wrapper {
+  overflow-x: auto;
+}
+
+.leaderboard-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.leaderboard-table th,
+.leaderboard-table td {
+  padding: 12px 14px;
+  text-align: left;
+  border-bottom: 1px solid var(--gold-border);
+}
+
+.leaderboard-table th {
+  background: var(--bg-ivory);
+  font-weight: 700;
+  color: var(--sandalwood);
+}
+
+.row-eliminated {
+  opacity: 0.65;
+  background: #fff8f8;
+}
+
+.status-pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.status-waiting {
+  background: var(--gold-soft);
+  color: var(--saffron-dark);
+}
+
+.status-playing {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.status-completed {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.status-eliminated {
+  background: var(--danger-bg);
+  color: var(--danger);
 }
