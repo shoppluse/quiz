@@ -4,7 +4,7 @@
 // 2. After Admin starts, no extra players are allowed
 // 3. Accidental refresh stays on the exact same page/question
 // 4. Fit Screen button locks fullscreen to prevent pull-to-refresh
-// 5. Disqualified user returns to Login page (blocked because game started)
+// 5. Disqualified or completed user can return to Login page (blocked if game started)
 // =========================================================
 const TESTING_MODE = false;
 const SESSION_STATE_KEY = "gita_quiz_session_state";
@@ -35,6 +35,7 @@ const loginSubmitBtn = document.getElementById("login-submit-btn");
 const fitScreenBtn = document.getElementById("fit-screen-btn");
 const quizFitBtn = document.getElementById("quiz-fit-btn");
 const backToLoginBtn = document.getElementById("back-to-login-btn");
+const resultBackLoginBtn = document.getElementById("result-back-login-btn");
 
 const questionText = document.getElementById("question-text");
 const optionsContainer = document.getElementById("options-container");
@@ -86,7 +87,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Clean up any legacy lock key
   localStorage.removeItem("gita_quiz_status");
 
-  // 1. If user already completed the quiz, show their result card
+  // 1. If user already completed the quiz and hasn't clicked "Back to Login", show result card
   if (!TESTING_MODE) {
     const completedRaw = localStorage.getItem(COMPLETED_LOCK_KEY);
     if (completedRaw) {
@@ -110,13 +111,11 @@ window.addEventListener("DOMContentLoaded", async () => {
     try {
       const saved = JSON.parse(savedRaw);
       if (saved && saved.participant && Array.isArray(saved.questions)) {
-        // Verify participant status in Firebase
         const pSnap = await db.ref(`participants/${saved.participant.mobile}`).once("value");
         const pData = pSnap.val();
         const controlSnap = await db.ref("quizControl").once("value");
         const control = controlSnap.val();
 
-        // If disqualified, clear active session and let them return to Login screen
         if (!pData || pData.status === "eliminated") {
           clearSessionState();
         } else if (pData.status === "completed") {
@@ -125,7 +124,6 @@ window.addEventListener("DOMContentLoaded", async () => {
           showResultScreen(pData.score || 0, saved.questions.length, false);
           return;
         } else if (saved.status === "waiting") {
-          // Stay in Waiting Lobby (or jump straight to quiz if Admin just started)
           participant = saved.participant;
           questions = saved.questions;
           if (control && control.status === "started" && control.endTimeMs) {
@@ -136,7 +134,6 @@ window.addEventListener("DOMContentLoaded", async () => {
           }
           return;
         } else if (saved.status === "playing") {
-          // Stay on the exact same question after refresh
           if (control && control.status === "started" && control.endTimeMs) {
             participant = saved.participant;
             questions = saved.questions;
@@ -178,7 +175,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     if (status === "started" && !isWaiting && !isQuizActive && !isFinished) {
       loginSubmitBtn.disabled = true;
       loginSubmitBtn.textContent = "Quiz Already Started — Intake Closed";
-      loginError.textContent = "The quiz has already began. No new or disqualified players can join.";
+      loginError.textContent = "The quiz has already began. No new or returning players can join.";
     } else if (status !== "started" && !isWaiting && !isQuizActive && !isFinished) {
       loginSubmitBtn.disabled = false;
       loginSubmitBtn.textContent = "Enter Sacred Lobby";
@@ -483,7 +480,7 @@ nextBtn.addEventListener("click", () => {
 });
 
 // =========================================================
-// DISQUALIFICATION -> ALLOW RETURN TO LOGIN PAGE (BLOCKED BY GAME START)
+// DISQUALIFICATION -> RETURN TO LOGIN PAGE (BLOCKED BY GAME START)
 // =========================================================
 function eliminateUser(reason) {
   if (isFinished) return;
@@ -529,7 +526,7 @@ if (backToLoginBtn) {
 }
 
 // =========================================================
-// COMPLETION
+// COMPLETION -> VIEW SCORE & RETURN TO LOGIN PAGE
 // =========================================================
 function completeQuiz(finalElapsedMs, autoSubmitted = false) {
   if (isFinished) return;
@@ -579,4 +576,12 @@ function showResultScreen(finalScore, totalQuestions, autoSubmitted = false) {
       <strong>Mobile Number:</strong> ${participant.mobile}
     `;
   }
+}
+
+if (resultBackLoginBtn) {
+  resultBackLoginBtn.addEventListener("click", () => {
+    localStorage.removeItem(COMPLETED_LOCK_KEY);
+    clearSessionState();
+    location.reload();
+  });
 }
