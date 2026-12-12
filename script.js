@@ -1,3 +1,9 @@
+// =========================================================
+// SET TO `true` FOR TESTING (allows re-login & resubmission)
+// SET TO `false` BEFORE THE LIVE EVENT!
+// =========================================================
+const TESTING_MODE = true;
+
 let questions = [];
 let currentIndex = 0;
 let selectedOptionIndex = null;
@@ -27,8 +33,13 @@ const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
-// Restore lock if already eliminated or completed on this device
+// Restore or clear session lock based on TESTING_MODE
 window.addEventListener("DOMContentLoaded", () => {
+  if (TESTING_MODE) {
+    localStorage.removeItem("gita_quiz_status");
+    return;
+  }
+
   const savedLock = localStorage.getItem("gita_quiz_status");
   if (savedLock) {
     const data = JSON.parse(savedLock);
@@ -79,7 +90,7 @@ window.addEventListener("popstate", () => {
   }
 });
 
-// Login with Name + Unique Mobile Number
+// Login with Name + Mobile Number
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
@@ -96,13 +107,15 @@ loginForm.addEventListener("submit", async (e) => {
   loginSubmitBtn.textContent = "Verifying...";
 
   try {
-    // Check if mobile number is already registered
-    const existingSnap = await db.ref(`participants/${mobile}`).once("value");
-    if (existingSnap.exists()) {
-      loginError.textContent = "This mobile number is already registered. Duplicate mobile numbers are not allowed.";
-      loginSubmitBtn.disabled = false;
-      loginSubmitBtn.textContent = "Enter Sacred Lobby";
-      return;
+    // Only block duplicate mobile numbers when NOT in TESTING_MODE
+    if (!TESTING_MODE) {
+      const existingSnap = await db.ref(`participants/${mobile}`).once("value");
+      if (existingSnap.exists()) {
+        loginError.textContent = "This mobile number is already registered. Duplicate mobile numbers are not allowed.";
+        loginSubmitBtn.disabled = false;
+        loginSubmitBtn.textContent = "Enter Sacred Lobby";
+        return;
+      }
     }
 
     // Load questions from quiz.json
@@ -120,7 +133,7 @@ loginForm.addEventListener("submit", async (e) => {
     questions = data.questions;
     participant = { name, mobile };
 
-    // Save participant in Firebase keyed by unique mobile number
+    // Save/overwrite participant in Firebase keyed by mobile number
     await db.ref(`participants/${mobile}`).set({
       name: name,
       mobile: mobile,
@@ -184,14 +197,16 @@ function startQuiz() {
     return;
   }
 
-  localStorage.setItem(
-    "gita_quiz_status",
-    JSON.stringify({
-      status: "eliminated",
-      reason: "Page was refreshed or closed before completing the assessment.",
-      participant
-    })
-  );
+  if (!TESTING_MODE) {
+    localStorage.setItem(
+      "gita_quiz_status",
+      JSON.stringify({
+        status: "eliminated",
+        reason: "Page was refreshed or closed before completing the assessment.",
+        participant
+      })
+    );
+  }
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "playing",
@@ -308,14 +323,16 @@ function eliminateUser(reason) {
 
   const elapsedMs = quizStartTimeMs ? Date.now() - quizStartTimeMs : 0;
 
-  localStorage.setItem(
-    "gita_quiz_status",
-    JSON.stringify({
-      status: "eliminated",
-      reason,
-      participant
-    })
-  );
+  if (!TESTING_MODE) {
+    localStorage.setItem(
+      "gita_quiz_status",
+      JSON.stringify({
+        status: "eliminated",
+        reason,
+        participant
+      })
+    );
+  }
 
   if (participant) {
     db.ref(`participants/${participant.mobile}`).update({
@@ -350,16 +367,18 @@ function completeQuiz(finalElapsedMs, autoSubmitted = false) {
   isQuizActive = false;
   clearInterval(countdownInterval);
 
-  localStorage.setItem(
-    "gita_quiz_status",
-    JSON.stringify({
-      status: "completed",
-      score,
-      total: questions.length,
-      autoSubmitted,
-      participant
-    })
-  );
+  if (!TESTING_MODE) {
+    localStorage.setItem(
+      "gita_quiz_status",
+      JSON.stringify({
+        status: "completed",
+        score,
+        total: questions.length,
+        autoSubmitted,
+        participant
+      })
+    );
+  }
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "completed",
