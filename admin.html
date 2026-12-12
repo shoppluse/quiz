@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel — Bhagavad Gita Quiz Board</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+</head>
+<body>
+  <div class="sacred-bg"></div>
+
+  <main class="app-container admin-container">
+    <header class="quiz-header">
+      <div class="emblem" aria-hidden="true">ॐ</div>
+      <h1>Quiz Command Center</h1>
+      <p class="subtitle">Admin Control & Live Team Leaderboard</p>
+    </header>
+
+    <!-- Admin Login Gate -->
+    <section id="admin-auth-card" class="card" style="max-width: 440px; margin: 0 auto;">
+      <h2>Admin Verification</h2>
+      <p class="instruction-note">Enter the Admin PIN to manage the quiz and view live rankings.</p>
+      <form id="admin-login-form">
+        <div class="form-group">
+          <label for="admin-pin">Admin PIN</label>
+          <input type="password" id="admin-pin" placeholder="Enter Admin PIN" required />
+        </div>
+        <p id="admin-auth-error" class="error-msg"></p>
+        <button type="submit" class="btn-primary">Unlock Admin Panel</button>
+      </form>
+    </section>
+
+    <!-- Admin Dashboard -->
+    <section id="admin-dashboard" class="card hidden">
+      <div class="admin-controls">
+        <div>
+          <span class="badge badge-gold" id="quiz-global-status">Status: Waiting in Lobby</span>
+        </div>
+        <div class="control-buttons">
+          <button id="start-quiz-btn" class="btn-primary btn-start">Start Quiz Now</button>
+          <button id="reset-quiz-btn" class="btn-secondary">Reset Lobby & Scores</button>
+        </div>
+      </div>
+
+      <div class="leaderboard-header">
+        <h2>Live Team Leaderboard</h2>
+        <p class="instruction-note">Ranked automatically by Highest Correct Answers, then Fastest Time.</p>
+      </div>
+
+      <div class="table-wrapper">
+        <table class="leaderboard-table">
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Registered Team</th>
+              <th>Participant Name</th>
+              <th>Mobile</th>
+              <th>Score</th>
+              <th>Time Taken</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboard-body">
+            <tr>
+              <td colspan="7" style="text-align:center; padding: 24px;">No teams registered yet.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="firebase-config.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>
