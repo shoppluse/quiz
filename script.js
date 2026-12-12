@@ -61,24 +61,6 @@ function prepareRandomizedQuestions(rawQuestions) {
   });
 }
 
-function applyAntiShareWatermark() {
-  let wm = document.getElementById("anti-share-watermark");
-  if (!wm) {
-    wm = document.createElement("div");
-    wm.id = "anti-share-watermark";
-    wm.className = "anti-share-watermark";
-    const qBox = document.querySelector(".question-box");
-    if (qBox) {
-      qBox.style.position = "relative";
-      qBox.appendChild(wm);
-    }
-  }
-  if (participant) {
-    const stamp = `${participant.mobile} • ${participant.name} • `;
-    wm.textContent = stamp.repeat(18);
-  }
-}
-
 // =========================================================
 // 1. FIT SCREEN (FULLSCREEN) HANDLER
 // =========================================================
@@ -110,18 +92,15 @@ document.addEventListener("fullscreenchange", () => {
 // 2. ON LOAD: CLEAR OLD STUCK LOCKS & RESUME EXACT QUESTION ON REFRESH
 // =========================================================
 window.addEventListener("DOMContentLoaded", async () => {
-  // Remove any old permanent lock that was blocking the login page
   localStorage.removeItem("gita_quiz_permanent_lock");
   localStorage.removeItem("gita_quiz_status");
 
-  // Check if user refreshed mid-quiz and restore exact question
   const savedRaw = localStorage.getItem(SESSION_KEY);
   if (!savedRaw) return;
 
   try {
     const saved = JSON.parse(savedRaw);
     if (saved && saved.status === "playing" && saved.participant && Array.isArray(saved.questions)) {
-      // Verify Admin session is still started
       const controlSnap = await db.ref("quizControl").once("value");
       const control = controlSnap.val();
       if (!control || control.status !== "started") {
@@ -150,7 +129,6 @@ window.addEventListener("DOMContentLoaded", async () => {
       waitingScreen.classList.add("hidden");
       quizScreen.classList.remove("hidden");
 
-      applyAntiShareWatermark();
       startGlobalCountdown();
       renderQuestion();
     }
@@ -230,7 +208,6 @@ loginForm.addEventListener("submit", async (e) => {
   loginSubmitBtn.textContent = "Entering...";
 
   try {
-    // Prevent duplicate active mobile numbers
     const existingSnap = await db.ref(`participants/${mobile}`).once("value");
     if (existingSnap.exists()) {
       const existing = existingSnap.val();
@@ -292,7 +269,6 @@ function enterWaitingLobby() {
     <strong>Registered Mobile:</strong> ${participant.mobile}
   `;
 
-  // Listen for Admin's Start Quiz permission
   const controlRef = db.ref("quizControl");
   controlRef.on("value", (snapshot) => {
     const control = snapshot.val();
@@ -335,7 +311,6 @@ function startQuiz() {
   waitingScreen.classList.add("hidden");
   quizScreen.classList.remove("hidden");
 
-  applyAntiShareWatermark();
   startGlobalCountdown();
   renderQuestion();
 }
@@ -393,7 +368,6 @@ function renderQuestion() {
   selectedOptionIndex = null;
   selectionWarning.textContent = "";
 
-  // Save current question index immediately so refresh stays on this exact question
   saveActiveSession();
   startPerQuestionTimer();
 
