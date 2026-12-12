@@ -6,8 +6,9 @@ let isWaiting = false;
 let isQuizActive = false;
 let isFinished = false;
 let participant = null;
-let timerInterval = null;
+let countdownInterval = null;
 let quizStartTimeMs = 0;
+let quizEndTimeMs = 0;
 
 // DOM Elements
 const loginScreen = document.getElementById("login-screen");
@@ -18,6 +19,7 @@ const resultScreen = document.getElementById("result-screen");
 
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
+const loginSubmitBtn = document.getElementById("login-submit-btn");
 const questionText = document.getElementById("question-text");
 const optionsContainer = document.getElementById("options-container");
 const questionCounter = document.getElementById("question-counter");
@@ -34,7 +36,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (data.status === "eliminated") {
       showEliminatedScreen(data.reason || "Previous session was disqualified.");
     } else if (data.status === "completed") {
-      showResultScreen(data.score, data.total);
+      showResultScreen(data.score, data.total, data.autoSubmitted);
     }
   }
 });
@@ -54,7 +56,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F12") e.preventDefault();
 });
 
-// Anti-Cheat: Eliminate on Tab Switch or Window Blur (during active quiz)
+// Anti-Cheat: Eliminate on Tab Switch or Window Blur
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && isQuizActive && !isFinished) {
     eliminateUser("Tab switching or minimizing the browser is strictly prohibited.");
@@ -77,48 +79,50 @@ window.addEventListener("popstate", () => {
   }
 });
 
-// Registration Submit -> Enter Waiting Lobby
+// Login with Name + Unique Mobile Number
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
 
   const name = document.getElementById("user-name").value.trim();
   const mobile = document.getElementById("user-mobile").value.trim();
-  const code = document.getElementById("team-code").value.trim().toUpperCase();
 
-  if (!name || mobile.length !== 10) {
-    loginError.textContent = "Please enter a valid name and 10-digit mobile number.";
+  if (!name || !/^[0-9]{10}$/.test(mobile)) {
+    loginError.textContent = "Please enter your full name and a valid 10-digit mobile number.";
     return;
   }
 
-  if (!TEAM_CODES[code]) {
-    loginError.textContent = "Invalid Team Access Code. Please check your assigned code.";
-    return;
-  }
+  loginSubmitBtn.disabled = true;
+  loginSubmitBtn.textContent = "Verifying...";
 
   try {
+    // Check if mobile number is already registered
+    const existingSnap = await db.ref(`participants/${mobile}`).once("value");
+    if (existingSnap.exists()) {
+      loginError.textContent = "This mobile number is already registered. Duplicate mobile numbers are not allowed.";
+      loginSubmitBtn.disabled = false;
+      loginSubmitBtn.textContent = "Enter Sacred Lobby";
+      return;
+    }
+
+    // Load questions from quiz.json
     const response = await fetch("quiz.json", { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load quiz questions.");
     const data = await response.json();
 
     if (!Array.isArray(data.questions) || data.questions.length === 0) {
       loginError.textContent = "No questions found in quiz.json.";
+      loginSubmitBtn.disabled = false;
+      loginSubmitBtn.textContent = "Enter Sacred Lobby";
       return;
     }
 
     questions = data.questions;
-    participant = {
-      name,
-      mobile,
-      team: TEAM_CODES[code],
-      code
-    };
+    participant = { name, mobile };
 
-    // Register team in Firebase Realtime Database
-    await db.ref(`teams/${code}`).set({
-      code: code,
-      teamName: TEAM_CODES[code],
-      participantName: name,
+    // Save participant in Firebase keyed by unique mobile number
+    await db.ref(`participants/${mobile}`).set({
+      name: name,
       mobile: mobile,
       status: "waiting",
       score: 0,
@@ -129,7 +133,9 @@ loginForm.addEventListener("submit", async (e) => {
 
     enterWaitingLobby();
   } catch (err) {
-    loginError.textContent = "Connection error. Check Firebase rules or run via a web server.";
+    loginError.textContent = "Connection error. Please check your internet or Firebase rules.";
+    loginSubmitBtn.disabled = false;
+    loginSubmitBtn.textContent = "Enter Sacred Lobby";
   }
 });
 
@@ -140,18 +146,26 @@ function enterWaitingLobby() {
   loginScreen.classList.add("hidden");
   waitingScreen.classList.remove("hidden");
 
+  document.getElementById("welcome-heading").textContent = `Welcome, ${participant.name}!`;
   document.getElementById("waiting-details").innerHTML = `
-    <strong>Participant:</strong> ${participant.name}<br>
-    <strong>Mobile:</strong> ${participant.mobile}<br>
-    <strong>Registered Team:</strong> ${participant.team}
+    <strong>Participant Name:</strong> ${participant.name}<br>
+    <strong>Registered Mobile:</strong> ${participant.mobile}
   `;
 
-  // Listen in real time for Admin's "start" signal
-  const stateRef = db.ref("quizControl/status");
-  stateRef.on("value", (snapshot) => {
-    const status = snapshot.val();
-    if (status === "started" && isWaiting && !isQuizActive && !isFinished) {
-      stateRef.off();
+  // Listen in real time for Admin's start signal + endTimeMs
+  const controlRef = db.ref("quizControl");
+  controlRef.on("value", (snapshot) => {
+    const control = snapshot.val();
+    if (
+      control &&
+      control.status === "started" &&
+      control.endTimeMs &&
+      isWaiting &&
+      !isQuizActive &&
+      !isFinished
+    ) {
+      controlRef.off();
+      quizEndTimeMs = control.endTimeMs;
       startQuiz();
     }
   });
@@ -164,6 +178,12 @@ function startQuiz() {
   score = 0;
   quizStartTimeMs = Date.now();
 
+  // Check if time already expired
+  if (Date.now() >= quizEndTimeMs) {
+    completeQuiz(0, true);
+    return;
+  }
+
   localStorage.setItem(
     "gita_quiz_status",
     JSON.stringify({
@@ -173,29 +193,47 @@ function startQuiz() {
     })
   );
 
-  db.ref(`teams/${participant.code}`).update({
+  db.ref(`participants/${participant.mobile}`).update({
     status: "playing",
     startedAt: quizStartTimeMs
   });
 
-  document.getElementById("display-user").textContent = participant.name;
-  document.getElementById("display-team").textContent = participant.team;
+  document.getElementById("display-user").textContent = `${participant.name} (${participant.mobile})`;
 
   waitingScreen.classList.add("hidden");
   quizScreen.classList.remove("hidden");
 
-  startTimer();
+  startReverseCountdown();
   renderQuestion();
 }
 
-function startTimer() {
+function startReverseCountdown() {
   const timerEl = document.getElementById("timer-display");
-  timerInterval = setInterval(() => {
-    const elapsedSec = Math.floor((Date.now() - quizStartTimeMs) / 1000);
-    const mins = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
-    const secs = String(elapsedSec % 60).padStart(2, "0");
-    timerEl.textContent = `${mins}:${secs}`;
-  }, 500);
+
+  function updateClock() {
+    const remainingMs = quizEndTimeMs - Date.now();
+    if (remainingMs <= 0) {
+      timerEl.textContent = "Time Left: 00:00";
+      clearInterval(countdownInterval);
+      if (isQuizActive && !isFinished) {
+        const totalUsedMs = Date.now() - quizStartTimeMs;
+        completeQuiz(totalUsedMs, true);
+      }
+      return;
+    }
+
+    const totalSec = Math.ceil(remainingMs / 1000);
+    const mins = String(Math.floor(totalSec / 60)).padStart(2, "0");
+    const secs = String(totalSec % 60).padStart(2, "0");
+    timerEl.textContent = `Time Left: ${mins}:${secs}`;
+
+    if (totalSec <= 30) {
+      timerEl.classList.add("timer-urgent");
+    }
+  }
+
+  updateClock();
+  countdownInterval = setInterval(updateClock, 250);
 }
 
 function renderQuestion() {
@@ -208,7 +246,6 @@ function renderQuestion() {
   questionCounter.textContent = `Question ${currentIndex + 1} of ${total}`;
   progressFill.style.width = `${((currentIndex + 1) / total) * 100}%`;
   questionText.textContent = currentQ.question;
-
   nextBtn.textContent = currentIndex === total - 1 ? "Submit Assessment" : "Save & Next";
 
   optionsContainer.innerHTML = "";
@@ -230,7 +267,6 @@ function renderQuestion() {
 function selectOption(idx, selectedBtn) {
   selectedOptionIndex = idx;
   selectionWarning.textContent = "";
-
   document.querySelectorAll(".option-btn").forEach((b) => b.classList.remove("selected"));
   selectedBtn.classList.add("selected");
 }
@@ -241,15 +277,14 @@ nextBtn.addEventListener("click", () => {
     return;
   }
 
-  const isCorrect = selectedOptionIndex === questions[currentIndex].correctIndex;
-  if (isCorrect) {
+  if (selectedOptionIndex === questions[currentIndex].correctIndex) {
     score++;
   }
 
   const elapsedMs = Date.now() - quizStartTimeMs;
 
-  // Update live progress to Admin Leaderboard after every question
-  db.ref(`teams/${participant.code}`).update({
+  // Live update to Admin Board after every question
+  db.ref(`participants/${participant.mobile}`).update({
     score: score,
     answeredCount: currentIndex + 1,
     timeTakenMs: elapsedMs,
@@ -261,7 +296,7 @@ nextBtn.addEventListener("click", () => {
   if (currentIndex < questions.length) {
     renderQuestion();
   } else {
-    completeQuiz(elapsedMs);
+    completeQuiz(elapsedMs, false);
   }
 });
 
@@ -269,7 +304,7 @@ function eliminateUser(reason) {
   if (isFinished) return;
   isFinished = true;
   isQuizActive = false;
-  clearInterval(timerInterval);
+  clearInterval(countdownInterval);
 
   const elapsedMs = quizStartTimeMs ? Date.now() - quizStartTimeMs : 0;
 
@@ -283,7 +318,7 @@ function eliminateUser(reason) {
   );
 
   if (participant) {
-    db.ref(`teams/${participant.code}`).update({
+    db.ref(`participants/${participant.mobile}`).update({
       status: "eliminated",
       eliminationReason: reason,
       timeTakenMs: elapsedMs
@@ -303,17 +338,17 @@ function showEliminatedScreen(reason) {
   document.getElementById("elimination-reason").textContent = reason;
   if (participant) {
     document.getElementById("eliminated-details").innerHTML = `
-      <strong>Participant:</strong> ${participant.name}<br>
-      <strong>Mobile:</strong> ${participant.mobile}<br>
-      <strong>Team:</strong> ${participant.team}
+      <strong>Participant Name:</strong> ${participant.name}<br>
+      <strong>Mobile Number:</strong> ${participant.mobile}
     `;
   }
 }
 
-function completeQuiz(finalElapsedMs) {
+function completeQuiz(finalElapsedMs, autoSubmitted = false) {
+  if (isFinished) return;
   isFinished = true;
   isQuizActive = false;
-  clearInterval(timerInterval);
+  clearInterval(countdownInterval);
 
   localStorage.setItem(
     "gita_quiz_status",
@@ -321,11 +356,12 @@ function completeQuiz(finalElapsedMs) {
       status: "completed",
       score,
       total: questions.length,
+      autoSubmitted,
       participant
     })
   );
 
-  db.ref(`teams/${participant.code}`).update({
+  db.ref(`participants/${participant.mobile}`).update({
     status: "completed",
     score: score,
     totalQuestions: questions.length,
@@ -333,22 +369,25 @@ function completeQuiz(finalElapsedMs) {
     completedAt: firebase.database.ServerValue.TIMESTAMP
   });
 
-  showResultScreen(score, questions.length);
+  showResultScreen(score, questions.length, autoSubmitted);
 }
 
-function showResultScreen(finalScore, totalQuestions) {
+function showResultScreen(finalScore, totalQuestions, autoSubmitted = false) {
   loginScreen.classList.add("hidden");
   waitingScreen.classList.add("hidden");
   quizScreen.classList.add("hidden");
   eliminatedScreen.classList.add("hidden");
   resultScreen.classList.remove("hidden");
 
+  if (autoSubmitted) {
+    document.getElementById("result-title").textContent = "Time Up — Assessment Submitted";
+  }
+
   document.getElementById("final-score").textContent = `${finalScore} / ${totalQuestions}`;
   if (participant) {
     document.getElementById("result-details").innerHTML = `
-      <strong>Participant:</strong> ${participant.name}<br>
-      <strong>Mobile:</strong> ${participant.mobile}<br>
-      <strong>Team:</strong> ${participant.team}
+      <strong>Participant Name:</strong> ${participant.name}<br>
+      <strong>Mobile Number:</strong> ${participant.mobile}
     `;
   }
 }
