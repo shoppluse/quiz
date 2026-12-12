@@ -1,9 +1,3 @@
-// =========================================================
-// PRODUCTION MODE: Retakes disabled, duplicate numbers blocked,
-// and tab switching/window exit causes immediate elimination.
-// =========================================================
-const TESTING_MODE = false;
-
 let questions = [];
 let currentIndex = 0;
 let selectedOptionIndex = null;
@@ -15,6 +9,8 @@ let participant = null;
 let countdownInterval = null;
 let quizStartTimeMs = 0;
 let quizEndTimeMs = 0;
+
+const SESSION_KEY = "gita_active_session";
 
 // DOM Elements
 const loginScreen = document.getElementById("login-screen");
@@ -33,19 +29,67 @@ const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
-// Permanently lock device if already eliminated or completed
-window.addEventListener("DOMContentLoaded", () => {
-  const savedLock = localStorage.getItem("gita_quiz_status");
-  if (savedLock) {
-    const data = JSON.parse(savedLock);
-    participant = data.participant;
-    if (data.status === "eliminated") {
-      showEliminatedScreen(data.reason || "Previous session was disqualified.");
-    } else if (data.status === "completed") {
-      showResultScreen(data.score, data.total, data.autoSubmitted);
+// Clear any old permanent locks so previous players can play again,
+// AND resume on the exact same question if refreshed mid-quiz.
+window.addEventListener("DOMContentLoaded", async () => {
+  localStorage.removeItem("gita_quiz_status");
+
+  const activeRaw = sessionStorage.getItem(SESSION_KEY);
+  if (!activeRaw) return;
+
+  try {
+    const saved = JSON.parse(activeRaw);
+    if (saved && saved.status === "playing" && saved.participant) {
+      const response = await fetch("quiz.json", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json();
+      questions = data.questions || [];
+
+      if (questions.length === 0) return;
+
+      participant = saved.participant;
+      currentIndex = saved.currentIndex || 0;
+      score = saved.score || 0;
+      quizStartTimeMs = saved.quizStartTimeMs || Date.now();
+      quizEndTimeMs = saved.quizEndTimeMs;
+
+      // If time already expired while refreshing, auto-submit
+      if (Date.now() >= quizEndTimeMs) {
+        completeQuiz(Date.now() - quizStartTimeMs, true);
+        return;
+      }
+
+      isWaiting = false;
+      isQuizActive = true;
+      history.pushState(null, "", location.href);
+
+      document.getElementById("display-user").textContent = `${participant.name} (${participant.mobile})`;
+      loginScreen.classList.add("hidden");
+      waitingScreen.classList.add("hidden");
+      quizScreen.classList.remove("hidden");
+
+      startReverseCountdown();
+      renderQuestion();
     }
+  } catch (_) {
+    sessionStorage.removeItem(SESSION_KEY);
   }
 });
+
+function saveActiveSession() {
+  if (!isQuizActive || isFinished || !participant) return;
+  sessionStorage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      status: "playing",
+      participant,
+      currentIndex,
+      score,
+      quizStartTimeMs,
+      quizEndTimeMs
+    })
+  );
+}
 
 // Anti-Cheat: Block Copy, Paste, Cut, Right-Click & Shortcuts
 ["copy", "cut", "paste", "contextmenu"].forEach((evt) => {
@@ -75,7 +119,7 @@ window.addEventListener("blur", () => {
   }
 });
 
-// Prevent Browser Back Button
+// Prevent Browser Back Button (cannot go back to previous questions)
 window.addEventListener("popstate", () => {
   if ((isWaiting || isQuizActive) && !isFinished) {
     history.pushState(null, "", location.href);
@@ -85,7 +129,7 @@ window.addEventListener("popstate", () => {
   }
 });
 
-// Login with Name + Strictly Unique Mobile Number
+// Login with Name + Mobile Number (Previously played players ARE allowed to play again)
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
@@ -99,16 +143,19 @@ loginForm.addEventListener("submit", async (e) => {
   }
 
   loginSubmitBtn.disabled = true;
-  loginSubmitBtn.textContent = "Verifying...";
+  loginSubmitBtn.textContent = "Entering...";
 
   try {
-    // Block duplicate mobile numbers and warn
+    // Block only if this exact mobile number is currently mid-game in the active session
     const existingSnap = await db.ref(`participants/${mobile}`).once("value");
     if (existingSnap.exists()) {
-      loginError.textContent = "Warning: This mobile number is already registered! Duplicate mobile numbers are not allowed.";
-      loginSubmitBtn.disabled = false;
-      loginSubmitBtn.textContent = "Enter Sacred Lobby";
-      return;
+      const existingData = existingSnap.val();
+      if (existingData.status === "playing") {
+        loginError.textContent = "This mobile number is currently active in an ongoing quiz session.";
+        loginSubmitBtn.disabled = false;
+        loginSubmitBtn.textContent = "Enter Sacred Lobby";
+        return;
+      }
     }
 
     // Load questions from quiz.json
@@ -125,8 +172,9 @@ loginForm.addEventListener("submit", async (e) => {
 
     questions = data.questions;
     participant = { name, mobile };
+    sessionStorage.removeItem(SESSION_KEY);
 
-    // Save participant in Firebase keyed by unique mobile number
+    // Register / reset participant entry for this round
     await db.ref(`participants/${mobile}`).set({
       name: name,
       mobile: mobile,
@@ -189,15 +237,7 @@ function startQuiz() {
     return;
   }
 
-  // Lock session immediately so refreshing or closing disqualifies retake
-  localStorage.setItem(
-    "gita_quiz_status",
-    JSON.stringify({
-      status: "eliminated",
-      reason: "Page was refreshed or closed before completing the assessment.",
-      participant
-    })
-  );
+  saveActiveSession();
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "playing",
@@ -245,6 +285,9 @@ function startReverseCountdown() {
 function renderQuestion() {
   selectedOptionIndex = null;
   selectionWarning.textContent = "";
+
+  // Persist current question index so a refresh stays right here
+  saveActiveSession();
 
   const currentQ = questions[currentIndex];
   const total = questions.length;
@@ -299,6 +342,7 @@ nextBtn.addEventListener("click", () => {
   currentIndex++;
 
   if (currentIndex < questions.length) {
+    saveActiveSession();
     renderQuestion();
   } else {
     completeQuiz(elapsedMs, false);
@@ -310,17 +354,9 @@ function eliminateUser(reason) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
+  sessionStorage.removeItem(SESSION_KEY);
 
   const elapsedMs = quizStartTimeMs ? Date.now() - quizStartTimeMs : 0;
-
-  localStorage.setItem(
-    "gita_quiz_status",
-    JSON.stringify({
-      status: "eliminated",
-      reason,
-      participant
-    })
-  );
 
   if (participant) {
     db.ref(`participants/${participant.mobile}`).update({
@@ -354,17 +390,7 @@ function completeQuiz(finalElapsedMs, autoSubmitted = false) {
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
-
-  localStorage.setItem(
-    "gita_quiz_status",
-    JSON.stringify({
-      status: "completed",
-      score,
-      total: questions.length,
-      autoSubmitted,
-      participant
-    })
-  );
+  sessionStorage.removeItem(SESSION_KEY);
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "completed",
