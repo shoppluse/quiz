@@ -1,11 +1,14 @@
 // =========================================================
 // PRODUCTION MODE:
-// - Participants wait in lobby until Admin starts the quiz
-// - Zero new logins/intake allowed once Admin starts the quiz
-// - Duplicate mobile numbers & retakes blocked
-// - Tab switch or window exit = immediate disqualification
+// 1. User logs in and stays in Waiting Lobby until Admin starts
+// 2. After Admin starts, no extra players are allowed
+// 3. Accidental refresh stays on the exact same page/question
+// 4. Fit Screen button locks fullscreen to prevent pull-to-refresh
+// 5. Disqualified user returns to Login page (blocked because game started)
 // =========================================================
 const TESTING_MODE = false;
+const SESSION_STATE_KEY = "gita_quiz_session_state";
+const COMPLETED_LOCK_KEY = "gita_quiz_completed_lock";
 
 let questions = [];
 let currentIndex = 0;
@@ -29,6 +32,10 @@ const resultScreen = document.getElementById("result-screen");
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
 const loginSubmitBtn = document.getElementById("login-submit-btn");
+const fitScreenBtn = document.getElementById("fit-screen-btn");
+const quizFitBtn = document.getElementById("quiz-fit-btn");
+const backToLoginBtn = document.getElementById("back-to-login-btn");
+
 const questionText = document.getElementById("question-text");
 const optionsContainer = document.getElementById("options-container");
 const questionCounter = document.getElementById("question-counter");
@@ -36,32 +43,142 @@ const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
-// Restore session lock & block intake immediately if Admin has already started the quiz
-window.addEventListener("DOMContentLoaded", () => {
+// =========================================================
+// FIT SCREEN (FULLSCREEN) HANDLER
+// =========================================================
+function enterFitScreen() {
+  const el = document.documentElement;
+  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+    if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    } else if (el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    }
+  }
+}
+
+function updateFitButtons(isFull) {
+  const label = isFull ? "✓ Screen Fitted" : "⛶ Fit Screen";
+  if (fitScreenBtn) fitScreenBtn.textContent = label;
+  if (quizFitBtn) quizFitBtn.textContent = label;
+}
+
+if (fitScreenBtn) fitScreenBtn.addEventListener("click", enterFitScreen);
+if (quizFitBtn) quizFitBtn.addEventListener("click", enterFitScreen);
+
+document.addEventListener("fullscreenchange", () => {
+  updateFitButtons(Boolean(document.fullscreenElement));
+});
+
+// Save current state so accidental refresh stays on exact same screen/question
+function saveSessionState(stateObj) {
+  localStorage.setItem(SESSION_STATE_KEY, JSON.stringify(stateObj));
+}
+
+function clearSessionState() {
+  localStorage.removeItem(SESSION_STATE_KEY);
+}
+
+// =========================================================
+// RESTORE STATE ON REFRESH & LOCK INTAKE WHEN QUIZ STARTS
+// =========================================================
+window.addEventListener("DOMContentLoaded", async () => {
+  // Clean up any legacy lock key
+  localStorage.removeItem("gita_quiz_status");
+
+  // 1. If user already completed the quiz, show their result card
   if (!TESTING_MODE) {
-    const savedLock = localStorage.getItem("gita_quiz_status");
-    if (savedLock) {
-      const data = JSON.parse(savedLock);
-      participant = data.participant;
-      if (data.status === "eliminated") {
-        showEliminatedScreen(data.reason || "Previous session was disqualified.");
-        return;
-      } else if (data.status === "completed") {
+    const completedRaw = localStorage.getItem(COMPLETED_LOCK_KEY);
+    if (completedRaw) {
+      try {
+        const data = JSON.parse(completedRaw);
+        participant = data.participant;
         showResultScreen(data.score, data.total, data.autoSubmitted);
         return;
+      } catch (_) {
+        localStorage.removeItem(COMPLETED_LOCK_KEY);
       }
     }
   } else {
-    localStorage.removeItem("gita_quiz_status");
+    localStorage.removeItem(COMPLETED_LOCK_KEY);
+    clearSessionState();
   }
 
-  // Real-time intake lock: once Admin starts the quiz, no one else can join
+  // 2. Check if user accidentally refreshed while Waiting or Playing
+  const savedRaw = localStorage.getItem(SESSION_STATE_KEY);
+  if (savedRaw) {
+    try {
+      const saved = JSON.parse(savedRaw);
+      if (saved && saved.participant && Array.isArray(saved.questions)) {
+        // Verify participant status in Firebase
+        const pSnap = await db.ref(`participants/${saved.participant.mobile}`).once("value");
+        const pData = pSnap.val();
+        const controlSnap = await db.ref("quizControl").once("value");
+        const control = controlSnap.val();
+
+        // If disqualified, clear active session and let them return to Login screen
+        if (!pData || pData.status === "eliminated") {
+          clearSessionState();
+        } else if (pData.status === "completed") {
+          clearSessionState();
+          participant = saved.participant;
+          showResultScreen(pData.score || 0, saved.questions.length, false);
+          return;
+        } else if (saved.status === "waiting") {
+          // Stay in Waiting Lobby (or jump straight to quiz if Admin just started)
+          participant = saved.participant;
+          questions = saved.questions;
+          if (control && control.status === "started" && control.endTimeMs) {
+            quizEndTimeMs = control.endTimeMs;
+            startQuiz();
+          } else {
+            enterWaitingLobby();
+          }
+          return;
+        } else if (saved.status === "playing") {
+          // Stay on the exact same question after refresh
+          if (control && control.status === "started" && control.endTimeMs) {
+            participant = saved.participant;
+            questions = saved.questions;
+            currentIndex = saved.currentIndex || 0;
+            score = saved.score || 0;
+            quizStartTimeMs = saved.quizStartTimeMs || Date.now();
+            quizEndTimeMs = control.endTimeMs;
+
+            if (Date.now() >= quizEndTimeMs) {
+              completeQuiz(Date.now() - quizStartTimeMs, true);
+              return;
+            }
+
+            isWaiting = false;
+            isQuizActive = true;
+            history.pushState(null, "", location.href);
+
+            document.getElementById("display-user").textContent = `${participant.name} (${participant.mobile})`;
+            loginScreen.classList.add("hidden");
+            waitingScreen.classList.add("hidden");
+            quizScreen.classList.remove("hidden");
+
+            startReverseCountdown();
+            renderQuestion();
+            return;
+          } else {
+            clearSessionState();
+          }
+        }
+      }
+    } catch (_) {
+      clearSessionState();
+    }
+  }
+
+  // 3. Real-time intake lock: once Admin starts the quiz, no extra players allowed
   db.ref("quizControl/status").on("value", (snapshot) => {
     const status = snapshot.val();
     if (status === "started" && !isWaiting && !isQuizActive && !isFinished) {
       loginSubmitBtn.disabled = true;
       loginSubmitBtn.textContent = "Quiz Already Started — Intake Closed";
-      loginError.textContent = "The quiz has already started. No new participants can join.";
+      loginError.textContent = "The quiz has already began. No new or disqualified players can join.";
     } else if (status !== "started" && !isWaiting && !isQuizActive && !isFinished) {
       loginSubmitBtn.disabled = false;
       loginSubmitBtn.textContent = "Enter Sacred Lobby";
@@ -70,7 +187,9 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 });
 
-// Anti-Cheat: Block Copy, Paste, Cut, Right-Click & Shortcuts
+// =========================================================
+// ANTI-CHEAT: BLOCK COPY/PASTE, TAB SWITCH, & BACK BUTTON
+// =========================================================
 ["copy", "cut", "paste", "contextmenu"].forEach((evt) => {
   document.addEventListener(evt, (e) => e.preventDefault());
 });
@@ -85,13 +204,14 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F12") e.preventDefault();
 });
 
-// Anti-Cheat: Eliminate on Tab Switch or Window Blur
+// Eliminate on Tab Switch or Minimizing
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && isQuizActive && !isFinished) {
     eliminateUser("Tab switching or minimizing the browser is strictly prohibited.");
   }
 });
 
+// Eliminate on Window Focus Lost
 window.addEventListener("blur", () => {
   if (isQuizActive && !isFinished) {
     eliminateUser("Window focus lost. Leaving the quiz screen leads to immediate elimination.");
@@ -108,10 +228,14 @@ window.addEventListener("popstate", () => {
   }
 });
 
-// Login with Name + Mobile Number (Strictly blocked once Admin starts)
+// =========================================================
+// LOGIN & WAITING LOBBY
+// =========================================================
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
+
+  enterFitScreen();
 
   const name = document.getElementById("user-name").value.trim();
   const mobile = document.getElementById("user-mobile").value.trim();
@@ -128,7 +252,7 @@ loginForm.addEventListener("submit", async (e) => {
     // 1. Block intake if Admin has already started the quiz
     const controlSnap = await db.ref("quizControl/status").once("value");
     if (controlSnap.val() === "started") {
-      loginError.textContent = "The quiz has already started! No further logins or intake allowed.";
+      loginError.textContent = "The quiz has already began! No extra players are allowed.";
       loginSubmitBtn.textContent = "Quiz Already Started — Intake Closed";
       return;
     }
@@ -176,10 +300,16 @@ loginForm.addEventListener("submit", async (e) => {
   }
 });
 
-// Participant stays on Waiting Page until Admin approves/starts
+// Participant stays on Waiting Page until Admin starts
 function enterWaitingLobby() {
   isWaiting = true;
   history.pushState(null, "", location.href);
+
+  saveSessionState({
+    status: "waiting",
+    participant,
+    questions
+  });
 
   loginScreen.classList.add("hidden");
   quizScreen.classList.add("hidden");
@@ -191,7 +321,7 @@ function enterWaitingLobby() {
     <strong>Registered Mobile:</strong> ${participant.mobile}
   `;
 
-  // Listen in real time for Admin's start approval + endTimeMs
+  // Listen in real time for Admin's start signal + endTimeMs
   const controlRef = db.ref("quizControl");
   controlRef.on("value", (snapshot) => {
     const control = snapshot.val();
@@ -210,6 +340,9 @@ function enterWaitingLobby() {
   });
 }
 
+// =========================================================
+// ACTIVE QUIZ & QUESTION RENDERING
+// =========================================================
 function startQuiz() {
   isWaiting = false;
   isQuizActive = true;
@@ -222,16 +355,15 @@ function startQuiz() {
     return;
   }
 
-  if (!TESTING_MODE) {
-    localStorage.setItem(
-      "gita_quiz_status",
-      JSON.stringify({
-        status: "eliminated",
-        reason: "Page was refreshed or closed before completing the assessment.",
-        participant
-      })
-    );
-  }
+  saveSessionState({
+    status: "playing",
+    participant,
+    questions,
+    currentIndex,
+    score,
+    quizStartTimeMs,
+    quizEndTimeMs
+  });
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "playing",
@@ -279,6 +411,17 @@ function startReverseCountdown() {
 function renderQuestion() {
   selectedOptionIndex = null;
   selectionWarning.textContent = "";
+
+  // Persist current question so accidental refresh stays on this exact question
+  saveSessionState({
+    status: "playing",
+    participant,
+    questions,
+    currentIndex,
+    score,
+    quizStartTimeMs,
+    quizEndTimeMs
+  });
 
   const currentQ = questions[currentIndex];
   const total = questions.length;
@@ -339,24 +482,17 @@ nextBtn.addEventListener("click", () => {
   }
 });
 
+// =========================================================
+// DISQUALIFICATION -> ALLOW RETURN TO LOGIN PAGE (BLOCKED BY GAME START)
+// =========================================================
 function eliminateUser(reason) {
   if (isFinished) return;
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
+  clearSessionState();
 
   const elapsedMs = quizStartTimeMs ? Date.now() - quizStartTimeMs : 0;
-
-  if (!TESTING_MODE) {
-    localStorage.setItem(
-      "gita_quiz_status",
-      JSON.stringify({
-        status: "eliminated",
-        reason,
-        participant
-      })
-    );
-  }
 
   if (participant) {
     db.ref(`participants/${participant.mobile}`).update({
@@ -385,17 +521,27 @@ function showEliminatedScreen(reason) {
   }
 }
 
+if (backToLoginBtn) {
+  backToLoginBtn.addEventListener("click", () => {
+    clearSessionState();
+    location.reload();
+  });
+}
+
+// =========================================================
+// COMPLETION
+// =========================================================
 function completeQuiz(finalElapsedMs, autoSubmitted = false) {
   if (isFinished) return;
   isFinished = true;
   isQuizActive = false;
   clearInterval(countdownInterval);
+  clearSessionState();
 
   if (!TESTING_MODE) {
     localStorage.setItem(
-      "gita_quiz_status",
+      COMPLETED_LOCK_KEY,
       JSON.stringify({
-        status: "completed",
         score,
         total: questions.length,
         autoSubmitted,
