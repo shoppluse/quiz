@@ -19,22 +19,23 @@
       <div class="emblem" aria-hidden="true">ॐ</div>
       <h1>Bhagavad Gita Quiz</h1>
       <p class="subtitle">Sacred Wisdom Assessment</p>
+      <button type="button" id="fit-screen-btn" class="btn-fit-screen">⛶ Fit Screen</button>
     </header>
 
     <!-- 1. LOGIN / REGISTRATION SCREEN -->
     <section id="login-screen" class="card">
       <h2>Participant Login</h2>
       <p class="instruction-note">
-        Enter your Full Name and unique 10-digit Mobile Number to enter.
+        Enter your Full Name and unique 10-digit Mobile Number before the quiz begins.
       </p>
 
       <div class="rules-box">
-        <h3>Strict Assessment Guidelines</h3>
+        <h3>Mandatory Pre-Quiz & Fair-Play Rules</h3>
         <ul>
-          <li>After logging in, remain on this screen until the Admin starts the quiz.</li>
-          <li>Once started, a reverse countdown timer will run and you cannot go back to previous questions.</li>
-          <li><strong>Switching tabs, minimizing, or leaving this window</strong> results in immediate elimination.</li>
-          <li>Copy, paste, and right-click are strictly disabled.</li>
+          <li><strong>Close All Other Tabs & Apps:</strong> Your background screen must be completely clear—close all other browser tabs, split-screens, and overlays (including Gemini Live) before logging in.</li>
+          <li><strong>Tap "Fit Screen"</strong> above so the quiz occupies your full screen.</li>
+          <li><strong>No Late Entry & No Retakes:</strong> Once the Admin starts the quiz, no new logins or retakes are permitted.</li>
+          <li><strong>Zero Tolerance:</strong> Switching tabs, exiting fullscreen, or opening any floating overlay causes immediate disqualification.</li>
         </ul>
       </div>
 
@@ -66,18 +67,21 @@
       </blockquote>
 
       <p class="instruction-note">
-        Stay calm and centered. The questions will appear automatically the moment the Admin begins the session.
+        Ensure all other tabs and floating apps are closed and tap <strong>Fit Screen</strong>. The quiz will start automatically when the Admin begins the session.
       </p>
 
       <div class="summary-box" id="waiting-details"></div>
-      <p class="waiting-warning">Please keep this screen open and do not switch tabs while waiting.</p>
+      <p class="waiting-warning">Keep this screen active and in full screen. Do not switch tabs.</p>
     </section>
 
     <!-- 3. QUIZ SCREEN -->
     <section id="quiz-screen" class="card hidden">
       <div class="quiz-meta">
         <span id="display-user" class="badge"></span>
-        <span id="timer-display" class="badge badge-timer">Time Left: 00:00</span>
+        <div class="meta-right">
+          <button type="button" id="quiz-fit-btn" class="btn-fit-small">⛶ Fit Screen</button>
+          <span id="timer-display" class="badge badge-timer">Time Left: 00:00</span>
+        </div>
       </div>
 
       <div class="progress-wrapper">
@@ -105,10 +109,10 @@
       <div class="status-icon">!</div>
       <h2>Disqualified / Eliminated</h2>
       <p id="elimination-reason">
-        You violated the assessment rules by leaving the quiz window or switching tabs.
+        You violated the assessment rules by leaving the quiz screen or opening another tab/overlay.
       </p>
       <div class="summary-box" id="eliminated-details"></div>
-      <p class="lock-note">This session has been permanently locked.</p>
+      <p class="lock-note">This session has been permanently locked. Retakes are not permitted.</p>
     </section>
 
     <!-- 5. COMPLETED SCREEN -->
