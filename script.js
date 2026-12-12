@@ -1,5 +1,5 @@
 // =========================================================
-// SET TO `true` FOR TESTING (allows re-login & resubmission)
+// SET TO `true` FOR TESTING (clears local browser lock on refresh)
 // SET TO `false` BEFORE THE LIVE EVENT!
 // =========================================================
 const TESTING_MODE = true;
@@ -33,7 +33,7 @@ const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
-// Restore or clear session lock based on TESTING_MODE
+// Restore or clear local browser lock based on TESTING_MODE
 window.addEventListener("DOMContentLoaded", () => {
   if (TESTING_MODE) {
     localStorage.removeItem("gita_quiz_status");
@@ -90,7 +90,7 @@ window.addEventListener("popstate", () => {
   }
 });
 
-// Login with Name + Mobile Number
+// Login with Name + Strictly Unique Mobile Number
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
@@ -107,15 +107,13 @@ loginForm.addEventListener("submit", async (e) => {
   loginSubmitBtn.textContent = "Verifying...";
 
   try {
-    // Only block duplicate mobile numbers when NOT in TESTING_MODE
-    if (!TESTING_MODE) {
-      const existingSnap = await db.ref(`participants/${mobile}`).once("value");
-      if (existingSnap.exists()) {
-        loginError.textContent = "This mobile number is already registered. Duplicate mobile numbers are not allowed.";
-        loginSubmitBtn.disabled = false;
-        loginSubmitBtn.textContent = "Enter Sacred Lobby";
-        return;
-      }
+    // ALWAYS block duplicate mobile numbers and show warning
+    const existingSnap = await db.ref(`participants/${mobile}`).once("value");
+    if (existingSnap.exists()) {
+      loginError.textContent = "Warning: This mobile number is already registered! Duplicate mobile numbers are not allowed.";
+      loginSubmitBtn.disabled = false;
+      loginSubmitBtn.textContent = "Enter Sacred Lobby";
+      return;
     }
 
     // Load questions from quiz.json
@@ -133,7 +131,7 @@ loginForm.addEventListener("submit", async (e) => {
     questions = data.questions;
     participant = { name, mobile };
 
-    // Save/overwrite participant in Firebase keyed by mobile number
+    // Save participant in Firebase keyed by unique mobile number
     await db.ref(`participants/${mobile}`).set({
       name: name,
       mobile: mobile,
@@ -191,7 +189,6 @@ function startQuiz() {
   score = 0;
   quizStartTimeMs = Date.now();
 
-  // Check if time already expired
   if (Date.now() >= quizEndTimeMs) {
     completeQuiz(0, true);
     return;
@@ -298,7 +295,6 @@ nextBtn.addEventListener("click", () => {
 
   const elapsedMs = Date.now() - quizStartTimeMs;
 
-  // Live update to Admin Board after every question
   db.ref(`participants/${participant.mobile}`).update({
     score: score,
     answeredCount: currentIndex + 1,
