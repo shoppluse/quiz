@@ -8,37 +8,40 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
+  <!-- Firebase Compat SDKs -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 </head>
 <body>
   <div class="sacred-bg"></div>
 
   <main class="app-container">
-    <!-- Header -->
     <header class="quiz-header">
       <div class="emblem" aria-hidden="true">ॐ</div>
       <h1>Bhagavad Gita Quiz</h1>
       <p class="subtitle">Sacred Wisdom Assessment</p>
     </header>
 
-    <!-- 1. LOGIN SCREEN -->
-    <section id="login-screen" class="card active">
-      <h2>Participant Login</h2>
+    <!-- 1. LOGIN / REGISTRATION SCREEN -->
+    <section id="login-screen" class="card">
+      <h2>Team Registration</h2>
       <p class="instruction-note">
-        Enter your details and assigned Team Access Code to begin.
+        Register with your details and assigned Team Access Code.
       </p>
 
       <div class="rules-box">
         <h3>Strict Assessment Guidelines</h3>
         <ul>
-          <li>Once started, you cannot return to previous questions or go back.</li>
-          <li><strong>Switching tabs, minimizing, or leaving this window</strong> will result in immediate elimination.</li>
-          <li>Copying, pasting, and right-clicking are strictly disabled.</li>
+          <li>After registering, remain on this screen until the Admin starts the quiz.</li>
+          <li>Once started, you cannot go back to previous questions.</li>
+          <li><strong>Switching tabs, minimizing, or leaving this window</strong> causes immediate elimination.</li>
+          <li>Copy, paste, and right-click are strictly disabled.</li>
         </ul>
       </div>
 
       <form id="login-form" autocomplete="off">
         <div class="form-group">
-          <label for="user-name">Full Name</label>
+          <label for="user-name">Participant Name</label>
           <input type="text" id="user-name" placeholder="Enter your full name" required />
         </div>
 
@@ -54,11 +57,22 @@
 
         <p id="login-error" class="error-msg" role="alert"></p>
 
-        <button type="submit" class="btn-primary">Enter & Begin Quiz</button>
+        <button type="submit" class="btn-primary">Register & Enter Lobby</button>
       </form>
     </section>
 
-    <!-- 2. QUIZ SCREEN -->
+    <!-- 2. WAITING LOBBY SCREEN -->
+    <section id="waiting-screen" class="card hidden status-card">
+      <div class="pulse-ring">ॐ</div>
+      <h2>Registration Confirmed</h2>
+      <p class="instruction-note">
+        Please stay on this screen. The quiz will begin automatically the moment the Admin grants permission.
+      </p>
+      <div class="summary-box" id="waiting-details"></div>
+      <p class="waiting-warning">Do not switch tabs or close this window while waiting.</p>
+    </section>
+
+    <!-- 3. QUIZ SCREEN -->
     <section id="quiz-screen" class="card hidden">
       <div class="quiz-meta">
         <span id="display-user" class="badge"></span>
@@ -86,7 +100,7 @@
       </div>
     </section>
 
-    <!-- 3. ELIMINATED SCREEN -->
+    <!-- 4. ELIMINATED SCREEN -->
     <section id="eliminated-screen" class="card hidden status-card eliminated">
       <div class="status-icon">!</div>
       <h2>Disqualified / Eliminated</h2>
@@ -97,7 +111,7 @@
       <p class="lock-note">This session has been permanently locked.</p>
     </section>
 
-    <!-- 4. COMPLETED SCREEN -->
+    <!-- 5. COMPLETED SCREEN -->
     <section id="result-screen" class="card hidden status-card completed">
       <div class="status-icon">✓</div>
       <h2>Assessment Submitted</h2>
@@ -110,6 +124,7 @@
     </section>
   </main>
 
+  <script src="firebase-config.js"></script>
   <script src="script.js"></script>
 </body>
 </html>
