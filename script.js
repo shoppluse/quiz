@@ -1,4 +1,4 @@
-const SECONDS_PER_QUESTION = 12; // Strict 12s per question so Gemini Live cannot read & answer in time
+const SECONDS_PER_QUESTION = 12;
 
 let questions = [];
 let currentIndex = 0;
@@ -13,9 +13,8 @@ let questionTimerInterval = null;
 let questionSecondsLeft = SECONDS_PER_QUESTION;
 let quizStartTimeMs = 0;
 let quizEndTimeMs = 0;
-let fullscreenEnforced = false;
 
-const LOCK_KEY = "gita_quiz_permanent_lock";
+const SESSION_KEY = "gita_quiz_active_state";
 
 // DOM Elements
 const loginScreen = document.getElementById("login-screen");
@@ -37,7 +36,7 @@ const progressFill = document.getElementById("progress-fill");
 const selectionWarning = document.getElementById("selection-warning");
 const nextBtn = document.getElementById("next-btn");
 
-// Shuffle questions & options per player so nearby/shared screens don't match
+// Shuffle questions & options per participant
 function shuffleArray(arr) {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -62,7 +61,6 @@ function prepareRandomizedQuestions(rawQuestions) {
   });
 }
 
-// Inject dynamic watermark over question box (deters screen-sharing & OCR)
 function applyAntiShareWatermark() {
   let wm = document.getElementById("anti-share-watermark");
   if (!wm) {
@@ -88,14 +86,9 @@ function enterFitScreen() {
   const el = document.documentElement;
   if (!document.fullscreenElement && !document.webkitFullscreenElement) {
     if (el.requestFullscreen) {
-      el.requestFullscreen().then(() => {
-        fullscreenEnforced = true;
-        updateFitButtons(true);
-      }).catch(() => {});
+      el.requestFullscreen().catch(() => {});
     } else if (el.webkitRequestFullscreen) {
       el.webkitRequestFullscreen();
-      fullscreenEnforced = true;
-      updateFitButtons(true);
     }
   }
 }
@@ -110,47 +103,80 @@ if (fitScreenBtn) fitScreenBtn.addEventListener("click", enterFitScreen);
 if (quizFitBtn) quizFitBtn.addEventListener("click", enterFitScreen);
 
 document.addEventListener("fullscreenchange", () => {
-  const isFull = Boolean(document.fullscreenElement);
-  updateFitButtons(isFull);
-
-  if (isQuizActive && !isFinished && fullscreenEnforced && !isFull) {
-    eliminateUser("Exited Fit Screen mode or opened an overlay during the quiz.");
-  }
+  updateFitButtons(Boolean(document.fullscreenElement));
 });
 
 // =========================================================
-// 2. ON LOAD: CHECK PERMANENT LOCK & IF QUIZ ALREADY STARTED
+// 2. ON LOAD: CLEAR OLD STUCK LOCKS & RESUME EXACT QUESTION ON REFRESH
 // =========================================================
-window.addEventListener("DOMContentLoaded", () => {
-  const savedLock = localStorage.getItem(LOCK_KEY);
-  if (savedLock) {
-    const data = JSON.parse(savedLock);
-    participant = data.participant;
-    if (data.status === "eliminated") {
-      showEliminatedScreen(data.reason || "Previous session was disqualified.");
-      return;
-    } else if (data.status === "completed") {
-      showResultScreen(data.score, data.total, data.autoSubmitted);
-      return;
-    }
-  }
+window.addEventListener("DOMContentLoaded", async () => {
+  // Remove any old permanent lock that was blocking the login page
+  localStorage.removeItem("gita_quiz_permanent_lock");
+  localStorage.removeItem("gita_quiz_status");
 
-  db.ref("quizControl/status").on("value", (snapshot) => {
-    const status = snapshot.val();
-    if (status === "started" && !isWaiting && !isQuizActive && !isFinished) {
-      loginSubmitBtn.disabled = true;
-      loginSubmitBtn.textContent = "Quiz Already Started — Login Closed";
-      loginError.textContent = "The quiz has already started. New logins and retakes are not allowed.";
-    } else if (status !== "started" && !isWaiting && !isQuizActive && !isFinished) {
-      loginSubmitBtn.disabled = false;
-      loginSubmitBtn.textContent = "Enter Sacred Lobby";
-      loginError.textContent = "";
+  // Check if user refreshed mid-quiz and restore exact question
+  const savedRaw = localStorage.getItem(SESSION_KEY);
+  if (!savedRaw) return;
+
+  try {
+    const saved = JSON.parse(savedRaw);
+    if (saved && saved.status === "playing" && saved.participant && Array.isArray(saved.questions)) {
+      // Verify Admin session is still started
+      const controlSnap = await db.ref("quizControl").once("value");
+      const control = controlSnap.val();
+      if (!control || control.status !== "started") {
+        localStorage.removeItem(SESSION_KEY);
+        return;
+      }
+
+      questions = saved.questions;
+      participant = saved.participant;
+      currentIndex = saved.currentIndex || 0;
+      score = saved.score || 0;
+      quizStartTimeMs = saved.quizStartTimeMs || Date.now();
+      quizEndTimeMs = control.endTimeMs || saved.quizEndTimeMs;
+
+      if (Date.now() >= quizEndTimeMs) {
+        completeQuiz(Date.now() - quizStartTimeMs, true);
+        return;
+      }
+
+      isWaiting = false;
+      isQuizActive = true;
+      history.pushState(null, "", location.href);
+
+      document.getElementById("display-user").textContent = `${participant.name} (${participant.mobile})`;
+      loginScreen.classList.add("hidden");
+      waitingScreen.classList.add("hidden");
+      quizScreen.classList.remove("hidden");
+
+      applyAntiShareWatermark();
+      startGlobalCountdown();
+      renderQuestion();
     }
-  });
+  } catch (_) {
+    localStorage.removeItem(SESSION_KEY);
+  }
 });
 
+function saveActiveSession() {
+  if (!isQuizActive || isFinished || !participant) return;
+  localStorage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      status: "playing",
+      participant,
+      questions,
+      currentIndex,
+      score,
+      quizStartTimeMs,
+      quizEndTimeMs
+    })
+  );
+}
+
 // =========================================================
-// 3. STRICT ANTI-CHEAT (NO TAB SWITCH, NO OVERLAYS, NO COPY)
+// 3. ANTI-CHEAT (TAB SWITCH ELIMINATION & NO GOING BACK)
 // =========================================================
 ["copy", "cut", "paste", "contextmenu"].forEach((evt) => {
   document.addEventListener(evt, (e) => e.preventDefault());
@@ -166,18 +192,14 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F12") e.preventDefault();
 });
 
+// Eliminate if user switches tabs or minimizes browser during quiz
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && isQuizActive && !isFinished) {
-    eliminateUser("Tab switching, minimizing, or background app activity is strictly prohibited.");
+    eliminateUser("Tab switching or minimizing the browser is strictly prohibited.");
   }
 });
 
-window.addEventListener("blur", () => {
-  if (isQuizActive && !isFinished) {
-    eliminateUser("Screen focus lost (floating assistant, overlay, or background tab detected).");
-  }
-});
-
+// Prevent Browser Back Button (cannot return to previous questions)
 window.addEventListener("popstate", () => {
   if ((isWaiting || isQuizActive) && !isFinished) {
     history.pushState(null, "", location.href);
@@ -188,7 +210,7 @@ window.addEventListener("popstate", () => {
 });
 
 // =========================================================
-// 4. LOGIN VALIDATION (NO LATE LOGIN, NO DUPLICATE MOBILE)
+// 4. LOGIN: ANY MEMBER CAN JOIN ANY TIME -> WAITS FOR ADMIN PERMISSION
 // =========================================================
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -205,23 +227,20 @@ loginForm.addEventListener("submit", async (e) => {
   }
 
   loginSubmitBtn.disabled = true;
-  loginSubmitBtn.textContent = "Verifying...";
+  loginSubmitBtn.textContent = "Entering...";
 
   try {
-    const controlSnap = await db.ref("quizControl/status").once("value");
-    if (controlSnap.val() === "started") {
-      loginError.textContent = "The quiz has already started! No further logins or retakes are permitted.";
-      loginSubmitBtn.textContent = "Quiz Already Started — Login Closed";
-      return;
-    }
-
+    // Prevent duplicate active mobile numbers
     const existingSnap = await db.ref(`participants/${mobile}`).once("value");
     if (existingSnap.exists()) {
-      loginError.textContent =
-        "Warning: This mobile number is already registered! Duplicate mobile numbers and retakes are not allowed.";
-      loginSubmitBtn.disabled = false;
-      loginSubmitBtn.textContent = "Enter Sacred Lobby";
-      return;
+      const existing = existingSnap.val();
+      if (existing.status === "waiting" || existing.status === "playing") {
+        loginError.textContent =
+          "Warning: This mobile number is already registered in the current session! Duplicate mobile numbers are not allowed.";
+        loginSubmitBtn.disabled = false;
+        loginSubmitBtn.textContent = "Enter Sacred Lobby";
+        return;
+      }
     }
 
     const response = await fetch("quiz.json", { cache: "no-store" });
@@ -237,6 +256,7 @@ loginForm.addEventListener("submit", async (e) => {
 
     questions = prepareRandomizedQuestions(data.questions);
     participant = { name, mobile };
+    localStorage.removeItem(SESSION_KEY);
 
     await db.ref(`participants/${mobile}`).set({
       name: name,
@@ -256,6 +276,9 @@ loginForm.addEventListener("submit", async (e) => {
   }
 });
 
+// =========================================================
+// 5. WAITING LOBBY: BLOCKS QUESTION PAGE UNTIL ADMIN ALLOWS
+// =========================================================
 function enterWaitingLobby() {
   isWaiting = true;
   history.pushState(null, "", location.href);
@@ -269,6 +292,7 @@ function enterWaitingLobby() {
     <strong>Registered Mobile:</strong> ${participant.mobile}
   `;
 
+  // Listen for Admin's Start Quiz permission
   const controlRef = db.ref("quizControl");
   controlRef.on("value", (snapshot) => {
     const control = snapshot.val();
@@ -294,23 +318,12 @@ function startQuiz() {
   score = 0;
   quizStartTimeMs = Date.now();
 
-  if (document.fullscreenElement) {
-    fullscreenEnforced = true;
-  }
-
   if (Date.now() >= quizEndTimeMs) {
     completeQuiz(0, true);
     return;
   }
 
-  localStorage.setItem(
-    LOCK_KEY,
-    JSON.stringify({
-      status: "eliminated",
-      reason: "Session interrupted or refreshed after the quiz started. Retakes are not allowed.",
-      participant
-    })
-  );
+  saveActiveSession();
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "playing",
@@ -379,6 +392,9 @@ function startPerQuestionTimer() {
 function renderQuestion() {
   selectedOptionIndex = null;
   selectionWarning.textContent = "";
+
+  // Save current question index immediately so refresh stays on this exact question
+  saveActiveSession();
   startPerQuestionTimer();
 
   const currentQ = questions[currentIndex];
@@ -433,6 +449,7 @@ function advanceToNextQuestion(timedOut = false) {
   currentIndex++;
 
   if (currentIndex < questions.length) {
+    saveActiveSession();
     renderQuestion();
   } else {
     completeQuiz(elapsedMs, false);
@@ -453,21 +470,13 @@ function eliminateUser(reason) {
   isQuizActive = false;
   clearInterval(countdownInterval);
   clearInterval(questionTimerInterval);
+  localStorage.removeItem(SESSION_KEY);
 
   if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {});
   }
 
   const elapsedMs = quizStartTimeMs ? Date.now() - quizStartTimeMs : 0;
-
-  localStorage.setItem(
-    LOCK_KEY,
-    JSON.stringify({
-      status: "eliminated",
-      reason,
-      participant
-    })
-  );
 
   if (participant) {
     db.ref(`participants/${participant.mobile}`).update({
@@ -502,21 +511,11 @@ function completeQuiz(finalElapsedMs, autoSubmitted = false) {
   isQuizActive = false;
   clearInterval(countdownInterval);
   clearInterval(questionTimerInterval);
+  localStorage.removeItem(SESSION_KEY);
 
   if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {});
   }
-
-  localStorage.setItem(
-    LOCK_KEY,
-    JSON.stringify({
-      status: "completed",
-      score,
-      total: questions.length,
-      autoSubmitted,
-      participant
-    })
-  );
 
   db.ref(`participants/${participant.mobile}`).update({
     status: "completed",
