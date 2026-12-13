@@ -74,10 +74,10 @@
     {
       "question": "The Supreme Personality of Godhead said: \"I instructed this imperishable science of yoga to the sun-god, Vivasvān, and Vivasvān instructed it to _______, and ________ in turn instructed it to Ikṣvāku.\"",
       "options": [
-        "Nārada",
-        "Arjuna",
-        "Manu",
-        "Brahmā"
+        "Manu, Ikṣvāku",
+        "Ikṣvāku, Vivasvān",
+        "Manu, Manu",
+        "Vivasvān, Manu"
       ],
       "correctIndex": 2
     },
