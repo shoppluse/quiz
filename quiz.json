@@ -1,44 +1,105 @@
 {
   "questions": [
     {
-      "question": "On which sacred battlefield was the Bhagavad Gita spoken by Lord Krishna to Arjuna?",
+      "question": "Which is the conchshell used by Nakula?",
       "options": [
-        "Hastinapura",
-        "Kurukshetra",
-        "Vrindavan",
-        "Dwarka"
+        "Anantavijaya",
+        "Sughoṣa",
+        "Maṇipuṣpaka",
+        "Pauṇḍra",
+        "Devadatta"
       ],
       "correctIndex": 1
     },
     {
-      "question": "How many chapters (Adhyayas) are there in the Srimad Bhagavad Gita?",
+      "question": "Arjuna mentions that these authorities confirm the supremacy of Lord Krishna. Who among these does Arjuna not mention in the verse?",
       "options": [
-        "12",
-        "16",
-        "18",
-        "24"
+        "Asita",
+        "Devala",
+        "Vasu",
+        "Vyasa"
       ],
       "correctIndex": 2
     },
     {
-      "question": "According to Chapter 2 of the Bhagavad Gita, what is the true nature of the soul (Atman)?",
+      "question": "There are 3 gates which lead to hell. Which one is not mentioned (find the odd one out)?",
       "options": [
-        "It is born with the body and perishes with it",
-        "It is eternal, indestructible, and unborn",
-        "It changes form every hundred years",
-        "It exists only during meditation"
+        "Lust",
+        "Envy",
+        "Greed",
+        "Anger"
       ],
       "correctIndex": 1
     },
     {
-      "question": "What does 'Nishkama Karma' teach in the Bhagavad Gita?",
+      "question": "Lord Krishna says that He is the maintainer and parent of this universe. Which of these did Krishna not mention?",
       "options": [
-        "Renouncing all duties and living in isolation",
-        "Working only for material rewards",
-        "Performing one's prescribed duty without attachment to the fruits of action",
-        "Waiting for others to complete your responsibilities"
+        "Grandmother",
+        "Grandfather",
+        "Father",
+        "Mother"
+      ],
+      "correctIndex": 0
+    },
+    {
+      "question": "\"Out of many __________ among men, one may endeavor for perfection, and of those who have achieved perfection, hardly one knows Me in truth.\"",
+      "options": [
+        "Millions",
+        "Hundreds",
+        "Thousands",
+        "Lakhs"
       ],
       "correctIndex": 2
+    },
+    {
+      "question": "The living entity is similarly covered by different degrees of lust. Which of these examples does the Lord not give in the verse?",
+      "options": [
+        "Mirror covered by dust",
+        "Fire covered by smoke",
+        "Embryo covered by womb",
+        "Seed covered by fruit"
+      ],
+      "correctIndex": 3
+    },
+    {
+      "question": "Lust is born of the mode of __________ (English term).",
+      "options": [
+        "Goodness",
+        "Passion",
+        "Ignorance",
+        "Devotion"
+      ],
+      "correctIndex": 1
+    },
+    {
+      "question": "The Supreme Personality of Godhead said: \"I instructed this imperishable science of yoga to the sun-god, Vivasvān, and Vivasvān instructed it to _______, and ________ in turn instructed it to Ikṣvāku.\"",
+      "options": [
+        "Nārada",
+        "Arjuna",
+        "Manu",
+        "Brahmā"
+      ],
+      "correctIndex": 2
+    },
+    {
+      "question": "The Lord mentions that a devotee is greater than these. Which one does the Lord not mention in that verse?",
+      "options": [
+        "Tapasvī",
+        "Siddhi",
+        "Jñānī",
+        "Karmī"
+      ],
+      "correctIndex": 1
+    },
+    {
+      "question": "There are 5 factors of action mentioned in the Bhagavad-gītā: (a) Place of action, (b) Instruments, (c) Endeavor, and (d) Destiny. Which is the missing 5th factor?",
+      "options": [
+        "Result",
+        "Doer",
+        "Mind",
+        "Knowledge"
+      ],
+      "correctIndex": 1
     }
   ]
 }
